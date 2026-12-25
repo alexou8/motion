@@ -1,3 +1,4 @@
+import { dueDateLabel } from '../../core/view/dueLabel';
 import { useState } from 'react';
 import type { CourseTask, TaskKind } from '../../core/domain';
 import type { PanelState } from '../../core/view/state';
@@ -50,12 +51,7 @@ function taskState(task: CourseTask): MarkerState {
 function DueLabel({ task }: { task: CourseTask }) {
   if (isUndatedMaterial(task)) return <span>No deadline</span>;
   if (!task.due.iso) return <span className="text-attention">Date needs review</span>;
-  const label = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(task.due.iso));
+  const label = dueDateLabel(task.due, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   return (
     <span>
       Due <time dateTime={task.due.iso}>{label}</time>

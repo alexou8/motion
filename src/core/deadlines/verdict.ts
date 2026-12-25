@@ -61,6 +61,8 @@ export interface DeadlineVerdict {
   suggestions: DeadlineReading[];
   /** True while the student's own choice or correction is what applies. */
   decidedByStudent: boolean;
+  /** The reading the student last settled on, while its source still says it. */
+  chosen: DeadlineReading | null;
 }
 
 export interface VerdictOptions {
@@ -204,7 +206,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
       state: unreadable ? 'uncertain' : 'none',
       due: task.due, driver: null, groups: [], gap: null, midnightSlip: false, move: null,
       caveats: unreadable ? ['unreadable'] : [],
-      setAside, suggestions: offered, decidedByStudent: false,
+      setAside, suggestions: offered, decidedByStudent: false, chosen: null,
     };
   }
 
@@ -276,5 +278,6 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
     setAside,
     suggestions,
     decidedByStudent: chosen !== null && leading.readings.some((entry) => entry.id === chosen.id),
+    chosen,
   };
 }

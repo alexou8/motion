@@ -51,7 +51,10 @@ export function deadlineHeadline(verdict: DeadlineVerdict): string | null {
 export function deadlineInUse(verdict: DeadlineVerdict, timeZone: string): string {
   const label = dueDateLabel(verdict.due, timeZone);
   if (verdict.state !== 'conflict') return `Motion now uses ${label}.`;
-  if (verdict.decidedByStudent) return `You settled on ${label}. A different date has been read since, so Motion is asking again.`;
+  if (verdict.chosen) {
+    const asked = `You settled on ${dueDateLabel(verdict.chosen.due, timeZone)}. A different date has been read since, so Motion is asking again.`;
+    return verdict.decidedByStudent ? asked : `${asked} Until you answer, reminders use the earlier date.`;
+  }
   const allPassed = verdict.groups.every((group) => group.passed);
   return allPassed
     ? `Both dates have passed. Motion shows the latest, ${label}.`

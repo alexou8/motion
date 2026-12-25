@@ -566,6 +566,8 @@ export function createRuntimeBridge(): MotionBridge {
         case 'session-tab':
         case 'session-adopt-current-tab':
         case 'set-deadline-discovery-opt-in':
+        case 'correct-task':
+        case 'resolve-deadline':
         case 'set-provider-key':
         case 'forget-provider-key':
         case 'set-ai-preferences':

@@ -104,7 +104,7 @@ function matchTask(sentence: string[], mention: DateMention, tasks: readonly Cou
     const distinctive = title.filter((word) => !COMMON.has(word)).length >= 2;
     return {
       task, named: title, strong: distinctive,
-      reason: distinctive ? `Names \u201c${task.title}\u201d.` : `Mentions \u201c${task.title}\u201d, which could mean something else.`,
+      reason: distinctive ? 'Matched by its full title.' : `Mentions \u201c${task.title}\u201d, which could mean something else.`,
     };
   }
 

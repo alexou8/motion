@@ -143,7 +143,7 @@ function DateReceipt({ task, now, send }: { task: CourseTask; now: Date; send: S
           {confidenceReason(due)}
         </dd>
         <dt>Read</dt>
-        <dd className="text-ink">
+        <dd className="break-words text-ink">
           {relativeUpdatedAt(due.lastObservedAt ?? provenance.capturedAt, now)} from{' '}
           {sourceHost(provenance.sourceUrl)}
         </dd>
@@ -290,10 +290,10 @@ function DiscoveryControls({
         className="grid gap-2 rounded border border-edge bg-surface p-3"
         aria-labelledby="scan-prompt"
       >
-        <h3 className="text-sm font-medium" id="scan-prompt">
+        <h2 className="text-sm font-medium" id="scan-prompt">
           Find deadlines across your courses?
-        </h3>
-        <p className="text-xs text-ink-muted">
+        </h2>
+        <p className="min-w-0 break-words text-xs text-ink-muted">
           Motion can read deadline data from Brightspace while you are on {new URL(discovery.host).host}.
           It stays in this browser.
         </p>
@@ -435,8 +435,8 @@ function DeadlineSections({ state, now, send }: { state: PanelState; now: Date; 
   );
 
   return (
-    <section className="grid gap-5" aria-labelledby="deadlines-title">
-      <div className="flex items-center justify-between gap-3">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-5" aria-labelledby="deadlines-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-md font-medium" id="deadlines-title" ref={titleRef} tabIndex={-1}>
           Deadlines
         </h2>
@@ -730,7 +730,7 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
         <SignedOutView state={state} send={send} />
       );
     return (
-      <div className="grid gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
         {connectionView}
         <DeadlineSections state={state} now={now} send={send} />
       </div>
@@ -740,7 +740,7 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
   const hints = suggestions(state);
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
         <h1 className="font-serif text-xl font-semibold">Your workspace</h1>
         <PageContextLine state={state} now={now} />

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { applyReadings, ledgerOf, type NewReading } from '../../core/deadlines';
+import { applyReadings, ledgerOf, resolveDeadline, type NewReading } from '../../core/deadlines';
 import { courseTaskSchema, type CourseTask, type DueDate, type Provenance } from '../../core/domain';
 import type { MotionCommand } from '../bridge';
 import { DeadlineEvidence, DeadlineReview } from './DeadlineReview';
@@ -20,7 +20,7 @@ const due = (iso: string, raw: string): DueDate =>
 const calendar = (iso: string, raw: string, at = NOW.toISOString()): NewReading =>
   ({ source: 'calendar', channel: 'calendar', role: 'due', standing: 'observed', due: { ...due(iso, raw), lastObservedAt: at }, provenance: from('calendar', 'Calendar') });
 const syllabus = (iso: string, raw: string, standing: NewReading['standing'] = 'observed'): NewReading =>
-  ({ source: 'content', channel: 'content:syllabus', role: 'due', standing, match: 'Names \u201cLab 3\u201d.', due: due(iso, raw), provenance: from('content-topic', 'Course syllabus') });
+  ({ source: 'content', channel: 'content:syllabus', role: 'due', standing, match: 'Matched by its full title.', due: due(iso, raw), provenance: from('content-topic', 'Course syllabus') });
 
 const lab = (...readings: NewReading[]): CourseTask => applyReadings(courseTaskSchema.parse({
   id: 'lab', courseId: 'c', title: 'Lab 3', kind: 'assignment', dueConflict: null, status: 'todo', provenance: from('assignment-list', 'Assignments'),
@@ -78,6 +78,16 @@ describe('dates that disagree', () => {
     await user.type(screen.getByLabelText('Date'), '2026-10-15');
     await user.click(screen.getByRole('button', { name: 'Save date' }));
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ resolution: expect.objectContaining({ kind: 'correct', date: '2026-10-15', time: '23:59' }) }));
+  });
+
+  it('says a settled question is open again when a new date is read', () => {
+    const first = conflicted();
+    const readings = ledgerOf(first).readings;
+    const settled = resolveDeadline(first, {
+      kind: 'use-source', readingId: readings.find((entry) => entry.source === 'calendar')!.id, seen: readings.map((entry) => entry.id),
+    }, OPTIONS)!;
+    show([applyReadings(settled, [syllabus('2026-10-13T03:59:00.000Z', 'Lab 3 | Due: Oct 12')], OPTIONS)]);
+    expect(screen.getByText(/You settled on Fri, Oct 16.*asking again.*reminders use the earlier date/)).toBeVisible();
   });
 
   it('explains 12:00 AM against 11:59 PM on the same day', () => {
