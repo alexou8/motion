@@ -676,6 +676,32 @@ describe('SessionView', () => {
     });
   });
 
+  it('shows where a reviewed control sends now, never the step it was planned from', async () => {
+    const user = userEvent.setup();
+    const reviewed = {
+      request: 'click' as const, origin: 'https://school.brightspace.com', page: 'p', role: 'button' as const, tag: 'button',
+      label: 'Submit', destination: 'https://school.brightspace.com/d2l/submit?db=12', contents: 'digest',
+    };
+    render(<App bridge={bridgeFor(withSession({ approvals: [{
+      ...approval,
+      target: '\u201cSubmit\u201d, which sends to school.brightspace.com/d2l/submit?db=12',
+      payload: { url: 'https://school.brightspace.com/d2l/submit?db=11' },
+      reviewed,
+      sends: [
+        { name: 'comments', kind: 'text', value: 'My report', length: 9_000 },
+        { name: 'token', kind: 'hidden', value: '' },
+      ],
+    }] }))} now={NOW} />);
+
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('db=12');
+    expect(dialog).not.toHaveTextContent('db=11');
+    const sent = within(dialog).getByRole('region', { name: 'What it sends' });
+    expect(sent).toHaveTextContent('My report\u2026 (9000 characters in all)');
+    expect(sent).toHaveTextContent('A value the page keeps hidden');
+  });
+
   it('sends stop-generation while streaming', async () => {
     const user = userEvent.setup();
     const commands: MotionCommand[] = [];

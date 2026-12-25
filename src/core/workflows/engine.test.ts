@@ -1073,7 +1073,7 @@ describe('an approval is for the page as it was reviewed', () => {
 
   /** A page with one button; the capability refuses when it no longer matches, as the actor does. */
   function page() {
-    const state = { label: 'Submit', sent: 0, restricted: false };
+    const state = { label: 'Submit', draft: 'First draft', sent: 0, restricted: false };
     const approvals = new MemoryApprovals();
     const engine = new WorkflowEngine({
       store: new InMemoryWorkflowStore(),
@@ -1088,7 +1088,7 @@ describe('an approval is for the page as it was reviewed', () => {
           review: async () =>
             state.restricted
               ? { kind: 'blocked', reason: 'This page is a graded attempt.' }
-              : { kind: 'target', target: target(state.label) },
+              : { kind: 'target', target: target(state.label), sends: [{ name: 'comments', kind: 'text' as const, value: state.draft }] },
           execute: async ({ reviewed }) => {
             if (reviewed?.label !== state.label)
               return { kind: 'review-again', reason: `The control now says ${state.label}.` };
@@ -1134,6 +1134,21 @@ describe('an approval is for the page as it was reviewed', () => {
     const done = await engine.decideApproval(second.id, true);
     expect(done?.status).toBe('completed');
     expect(state.sent).toBe(1);
+  });
+
+  it('shows what would be sent while the question is open, and keeps no copy after', async () => {
+    const { engine, state, approvals, pending } = page();
+    await engine.advance((await engine.create('submit')).id);
+    const first = pending()[0]!;
+    expect(first.sends).toMatchObject([{ name: 'comments', value: 'First draft' }]);
+
+    state.label = 'Delete';
+    state.draft = 'Second draft';
+    await engine.decideApproval(first.id, true);
+    expect(pending()[0]!.sends).toMatchObject([{ value: 'Second draft' }]);
+    await engine.cancel(first.workflowId);
+    expect(pending()).toEqual([]);
+    expect(JSON.stringify([...approvals.rows.values()])).not.toMatch(/First draft|Second draft/);
   });
 
   it('does not use an approval saved without a record of what was reviewed', async () => {

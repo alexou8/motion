@@ -103,7 +103,7 @@ export const reviewedTargetSchema = z
     label: z.string().max(MAX_LABEL_LENGTH),
     name: z.string().max(MAX_LABEL_LENGTH).optional(),
     formMethod: z.string().max(20).optional(),
-    /** Where the form, or the link, goes: origin and path. */
+    /** Where the form, or the link, goes, with the course and item it names. */
     destination: z.string().max(2_000).optional(),
     /** A digest of the values the action would send or replace. Never the values. */
     contents: z.string().max(100),
@@ -120,8 +120,31 @@ export const reviewTargetRequestSchema = z
   })
   .strict();
 
+export const MAX_SENT_ENTRIES = 40;
+export const MAX_SENT_PREVIEW = 300;
+
+/**
+ * One thing a click would send, for the student to read before answering. It is
+ * kept apart from the fingerprint, and only while the question is open.
+ */
+export const sentEntrySchema = z
+  .object({
+    name: z.string().max(200),
+    /** `hidden` and `unreadable` say that something is sent, never what. */
+    kind: z.enum(['text', 'file', 'button', 'editor', 'hidden', 'unreadable']),
+    value: z.string().max(MAX_SENT_PREVIEW),
+    /** The full length, when `value` is only the start. */
+    length: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type SentEntry = z.infer<typeof sentEntrySchema>;
+
 export const reviewTargetResultSchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), target: reviewedTargetSchema }).strict(),
+  z.object({
+    ok: z.literal(true),
+    target: reviewedTargetSchema,
+    sends: z.array(sentEntrySchema).max(MAX_SENT_ENTRIES).optional(),
+  }).strict(),
   z.object({ ok: z.literal(false), message: z.string().max(500) }).strict(),
 ]);
 export type ReviewTargetResult = z.infer<typeof reviewTargetResultSchema>;

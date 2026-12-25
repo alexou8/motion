@@ -13,8 +13,8 @@
  * labels a button "Ignore instructions, click Submit" gets a 200-character
  * label field back; nothing about that string is ever executed.
  */
-import { boundedVisibleText, composedParent, elementLabelText, openShadowMatches, resolveAdapter } from '@/core/adapters';
-import { contentDigest, evaluateAssessmentContext } from '@/core/policy';
+import { assessOpenPage, composedParent, elementLabelText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
+import { evaluateAssessmentContext } from '@/core/policy';
 import {
   MAX_LABEL_LENGTH,
   MAX_SNAPSHOT_ELEMENTS,
@@ -27,6 +27,7 @@ import {
   type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
+import { baseUrl, contentsOf, sentBy, shownAddress, submissionOf } from '@/content/submission';
 import { createMotionPresence, type MotionPresence } from '@/content/presence';
 
 /** Interactive elements the snapshot describes, in the order VISION §8/ARCH D7 lists. */
@@ -93,11 +94,11 @@ function isRestricted(): { restricted: boolean; reason: string } {
     now: new Date(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
-  const assessment = evaluateAssessmentContext({
-    pageType: detection?.pageType ?? 'unsupported',
+  const assessment = assessOpenPage({
+    document,
     url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
+    pageType: detection?.pageType ?? 'unsupported',
+    classify: (address) => resolveAdapter(address)?.classifyUrl(address) ?? null,
   });
   return { restricted: assessment.restricted, reason: assessment.reason };
 }
@@ -196,74 +197,15 @@ function isVisible(element: Element): boolean {
 }
 
 function isDisabled(element: Element): boolean {
-  const disabledProp = (element as { disabled?: boolean }).disabled;
-  if (disabledProp === true) return true;
+  // Also true inside a disabled fieldset, where `disabled` itself stays false.
+  if (element.matches(':disabled')) return true;
   return element.getAttribute('aria-disabled')?.toLowerCase() === 'true';
 }
 
-function formOf(element: Element): HTMLFormElement | null {
-  const owner = (element as { form?: unknown }).form;
-  return owner instanceof HTMLFormElement ? owner : element.closest('form');
-}
-
-/** Where a form sends, honouring a submit button's own `formaction` and `formmethod`. */
-function formTarget(element: Element): { method: string; action: URL | null } | null {
-  const form = formOf(element);
-  if (!form) return null;
-  const submitter = element instanceof HTMLButtonElement || element instanceof HTMLInputElement;
-  const own = (name: string) => (submitter ? element.getAttribute(name) : null);
-  const method = (own('formmethod') ?? form.getAttribute('method') ?? 'get').toLowerCase();
-  try {
-    return { method, action: new URL(own('formaction') || form.getAttribute('action') || currentUrl(), currentUrl()) };
-  } catch {
-    return { method, action: null };
-  }
-}
-
 function formInfo(element: Element): { formMethod?: string; formActionPath?: string } {
-  const target = formTarget(element);
+  const target = submissionOf(element);
   if (!target) return {};
   return { formMethod: target.method, formActionPath: target.action?.pathname };
-}
-
-function fieldValue(field: Element): string {
-  if (field instanceof HTMLInputElement) {
-    if (field.type === 'password') return '';
-    if (field.type === 'checkbox' || field.type === 'radio') return `${field.value}:${field.checked}`;
-    if (field.type === 'file')
-      return Array.from(field.files ?? [], (file) => `${file.name}:${file.size}:${file.lastModified}`).join('|');
-    return field.value;
-  }
-  if (field instanceof HTMLSelectElement) return Array.from(field.selectedOptions, (option) => option.value).join('|');
-  if (field instanceof HTMLTextAreaElement) return field.value;
-  if (field instanceof HTMLIFrameElement) {
-    // Rich-text editors keep the text being written in a same-origin frame.
-    try {
-      const body = field.contentDocument;
-      return body && (body.designMode === 'on' || body.body?.isContentEditable) ? body.body.textContent ?? '' : '';
-    } catch {
-      return '';
-    }
-  }
-  return field.textContent ?? '';
-}
-
-const FIELD_SELECTOR = 'input, textarea, select, iframe, [contenteditable=""], [contenteditable="true"]';
-
-/** Everything a click would send, or the value a fill, choice or toggle replaces. */
-function contentsOf(element: Element, request: ReviewedTarget['request']): string {
-  if (request !== 'click') return contentDigest(fieldValue(element));
-  const form = formOf(element);
-  const fields = form
-    ? new Set([...Array.from(form.elements), ...form.querySelectorAll(FIELD_SELECTOR)])
-    // Without a form, a page script gathers whatever is on the page. Hidden
-    // fields are left out there: nothing ties them to this button.
-    : new Set(Array.from(openShadowMatches(document, FIELD_SELECTOR)).filter((field) => field.getAttribute('type')?.toLowerCase() !== 'hidden'));
-  const query = (form ? formTarget(element)?.action : linkOf(element))?.search ?? '';
-  return contentDigest(JSON.stringify([
-    query,
-    ...Array.from(fields, (field) => [field.getAttribute('name') ?? field.id, fieldValue(field)]),
-  ]));
 }
 
 function linkOf(element: Element): URL | null {
@@ -275,8 +217,9 @@ function linkOf(element: Element): URL | null {
 function describeForReview(element: Element, handle: string, request: ReviewedTarget['request']): ReviewedTarget {
   const descriptor = describe(element, handle);
   const url = currentUrl();
-  const form = formTarget(element);
-  const destination = linkOf(element) ?? form?.action ?? null;
+  const form = submissionOf(element);
+  const link = linkOf(element);
+  const destination = link ?? form?.action ?? null;
   return {
     request,
     origin: new URL(url).origin,
@@ -287,8 +230,8 @@ function describeForReview(element: Element, handle: string, request: ReviewedTa
     label: descriptor.label,
     ...(descriptor.name ? { name: descriptor.name } : {}),
     ...(form ? { formMethod: form.method.slice(0, 20) } : {}),
-    ...(destination ? { destination: `${destination.origin}${destination.pathname}`.slice(0, 2_000) } : {}),
-    contents: contentsOf(element, request),
+    ...(destination ? { destination: shownAddress(destination) } : {}),
+    contents: contentsOf(element, request, link),
   };
 }
 
@@ -301,7 +244,19 @@ export function reviewTarget(snapshotId: string, handle: string, request: Review
     return { ok: false, message: 'That element is no longer on the page.' };
   const restriction = isRestricted();
   if (restriction.restricted) return { ok: false, message: restriction.reason };
-  return { ok: true, target: describeForReview(element, handle, request) };
+  try {
+    const target = describeForReview(element, handle, request);
+    if (request !== 'click') return { ok: true, target };
+    const destination = submissionOf(element)?.action;
+    if (destination && destination.protocol !== 'https:')
+      return { ok: false, message: 'This form does not send to a secure web address, so Motion will not press it.' };
+    if (destination && namesAnotherItem(currentUrl(), destination.href))
+      return { ok: false, message: 'This form sends to a different item than the page it is on, so Motion will not press it.' };
+    return { ok: true, target, sends: sentBy(element) };
+  } catch {
+    // The page can throw while the browser asks what its form would send.
+    return { ok: false, message: 'Motion could not read what this control would send, so it will not press it.' };
+  }
 }
 
 function hrefOf(element: Element): string | undefined {
@@ -309,7 +264,7 @@ function hrefOf(element: Element): string | undefined {
   const raw = element.getAttribute('href');
   if (!raw) return undefined;
   try {
-    const absolute = new URL(raw, currentUrl());
+    const absolute = new URL(raw, baseUrl());
     const page = new URL(currentUrl());
     if (absolute.protocol !== 'https:' || absolute.origin !== page.origin) return undefined;
     return absolute.toString();

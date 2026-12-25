@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { SentEntry } from '../../core/actor/contracts';
 import type { Checklist } from '../../core/domain';
 import { tierOf, type ApprovalRequest } from '../../core/policy';
 import type {
@@ -641,6 +642,32 @@ function AskedAgain({ reason }: { reason?: string }) {
   return reason ? <p className="mb-2 text-sm text-attention text-pretty">{reason} Please review it again.</p> : null;
 }
 
+const SENT_NOTE = {
+  hidden: 'A value the page keeps hidden',
+  unreadable: 'An embedded frame Motion cannot read',
+} as const;
+
+/** What the control would send, read from the page when the question was asked. */
+function SentList({ sends }: { sends: readonly SentEntry[] }) {
+  if (sends.length === 0) return <p className="mt-2">Motion found nothing that this control would send.</p>;
+  return (
+    <section className="mt-2" aria-label="What it sends">
+      <p>What it sends:</p>
+      <dl className="mt-1 grid max-h-48 gap-1 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink [overflow-wrap:anywhere]" tabIndex={0}>
+        {sends.map((entry, index) => (
+          <div key={index}>
+            <dt className="text-ink-muted">{entry.name || 'Unnamed field'}</dt>
+            <dd className="whitespace-pre-wrap">
+              {entry.kind === 'hidden' || entry.kind === 'unreadable' ? SENT_NOTE[entry.kind] : entry.value || 'Empty'}
+              {entry.length && entry.length > entry.value.length ? `… (${entry.length} characters in all)` : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function ApprovalItem({
   approval,
   send,
@@ -690,9 +717,13 @@ function ApprovalItem({
           <AskedAgain reason={approval.askedAgainBecause} />
           <p className="[overflow-wrap:anywhere]">Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
-          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
-            {safePayload(approval.payload)}
-          </pre>
+          {approval.reviewed ? (
+            <SentList sends={approval.sends ?? []} />
+          ) : (
+            <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
+              {safePayload(approval.payload)}
+            </pre>
+          )}
         </ConfirmDialog>
       </li>
     );

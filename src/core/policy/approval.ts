@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { reviewedTargetSchema } from '../actor/contracts';
+import { reviewedTargetSchema, sentEntrySchema } from '../actor/contracts';
 import {
   actionTypeSchema,
   policyTierSchema,
@@ -8,6 +8,12 @@ import {
   tierOf,
   type ActionType,
 } from './actions';
+
+/** A settled question no longer needs a copy of what would have been sent. */
+export function settled(request: ApprovalRequest): ApprovalRequest {
+  const { sends: _sends, ...rest } = request;
+  return rest;
+}
 
 export const approvalStatusSchema = z.enum(['pending', 'approved', 'denied', 'expired']);
 export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
@@ -62,6 +68,11 @@ export const approvalRequestSchema = z.object({
    * compared with it immediately before acting.
    */
   reviewed: reviewedTargetSchema.optional(),
+  /**
+   * What the reviewed control would send, shown in the question. Dropped as
+   * soon as it is answered: Motion has no other use for a copy.
+   */
+  sends: z.array(sentEntrySchema).optional(),
   /** Why the student is being asked again, when an earlier answer was voided. */
   askedAgainBecause: z.string().max(500).optional(),
   /** The step's attempt number this approval was requested for. A retry gets a new attempt and therefore a new approval. */

@@ -6,9 +6,8 @@
  * (`actor.ts`) is the only part of the content script that ever changes a
  * page; this module never does.
  */
-import { resolveAdapter } from '@/core/adapters';
-import { boundedVisibleText, boundedWarning } from '@/core/adapters/dom';
-import { evaluateAssessmentContext } from '@/core/policy';
+import { assessOpenPage, resolveAdapter } from '@/core/adapters';
+import { boundedWarning } from '@/core/adapters/dom';
 import type { Message } from '@/core/messaging';
 import { LIMITS } from '@/core/messaging/contracts';
 
@@ -72,12 +71,7 @@ function observe(): void {
 
   // Restricted mode is decided here, before anything is read into a payload,
   // so an assessment page's content never leaves the tab at all.
-  const assessment = evaluateAssessmentContext({
-    pageType: detection.pageType,
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
+  const assessment = assessOpenPage({ document, url, pageType: detection.pageType, classify: (address) => resolveAdapter(address)?.classifyUrl(address) ?? null });
 
   // D2L renders its web components after document_idle, so the same page is
   // observed several times as it settles. Only a change in what Motion would
@@ -122,12 +116,7 @@ export function extract(requestId: string): void {
   };
 
   const detection = adapter.detectPage(input);
-  const assessment = evaluateAssessmentContext({
-    pageType: detection?.pageType ?? 'unsupported',
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
+  const assessment = assessOpenPage({ document, url, pageType: detection?.pageType ?? 'unsupported', classify: (address) => resolveAdapter(address)?.classifyUrl(address) ?? null });
   if (assessment.restricted) {
     send({
       type: 'extraction-result',
@@ -198,12 +187,7 @@ export function readContent(): { content: unknown } | { refused: string } {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
   const detection = adapter.detectPage(input);
-  const assessment = evaluateAssessmentContext({
-    pageType: detection?.pageType ?? 'unsupported',
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
+  const assessment = assessOpenPage({ document, url, pageType: detection?.pageType ?? 'unsupported', classify: (address) => resolveAdapter(address)?.classifyUrl(address) ?? null });
   if (assessment.restricted) return { refused: assessment.reason };
 
   return { content: adapter.extractPageContent(input) };

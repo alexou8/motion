@@ -530,6 +530,10 @@ try {
     ['label', () => { const b = document.querySelector('#submit-work'); b.dataset.was = b.textContent; b.textContent = 'Delete assignment'; }, () => { const b = document.querySelector('#submit-work'); b.textContent = b.dataset.was; }],
     ['form target', () => { document.querySelector('#submit-work').form.setAttribute('action', '/d2l/lms/dropbox/user/folder_delete.d2l'); }, () => { document.querySelector('#submit-work').form.setAttribute('action', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101'); }],
     ['text it would send', () => { document.querySelector('#draft-field').value = 'Changed after the review'; }, () => undefined],
+    ['button value', () => { const b = document.querySelector('#submit-work'); b.name = 'action'; b.value = 'withdraw'; }, () => { const b = document.querySelector('#submit-work'); b.removeAttribute('name'); b.removeAttribute('value'); }],
+    ['field that is switched off', () => { document.querySelector('#draft-field').disabled = true; }, () => { document.querySelector('#draft-field').disabled = false; }],
+    ['base address', () => { const base = document.createElement('base'); base.href = '/elsewhere/'; document.head.append(base); document.querySelector('#submit-work').form.setAttribute('action', 'submit?ou=999999&db=101'); }, () => { document.querySelector('base').remove(); document.querySelector('#submit-work').form.setAttribute('action', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101'); }],
+    ['value added as it sends', () => { window.addAsItSends = (event) => event.formData.append('extra', 'yes'); document.querySelector('#submit-work').form.addEventListener('formdata', window.addAsItSends); }, () => { document.querySelector('#submit-work').form.removeEventListener('formdata', window.addAsItSends); }],
   ]) {
     await actorPage.evaluate(() => { document.querySelector('#form-result').textContent = ''; });
     const workflowId = `e2e-changed-${what.replace(/ /g, '-')}`;

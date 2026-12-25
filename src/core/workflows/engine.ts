@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { ReviewedTarget } from '../actor/contracts';
+import type { ReviewedTarget, SentEntry } from '../actor/contracts';
 import {
   consumeApproval,
   FRESH_APPROVAL_TTL_MS,
@@ -7,6 +7,7 @@ import {
   isApprovalUsable,
   policyDecision,
   riskOf,
+  settled,
   targetDigest,
   type ActionType,
   type ApprovalRequest,
@@ -73,7 +74,7 @@ export interface StepCapability {
    * An approval without a reading is not usable for such a step.
    */
   review?(step: { workflow: Workflow; step: WorkflowStep }): Promise<
-    { kind: 'target'; target: ReviewedTarget } | { kind: 'blocked'; reason: string }
+    { kind: 'target'; target: ReviewedTarget; sends?: SentEntry[] } | { kind: 'blocked'; reason: string }
   >;
   /**
    * Required for capabilities with effects outside IndexedDB. Called after a
@@ -561,7 +562,7 @@ export class WorkflowEngine {
         // Approved but stale/consumed/retargeted, or already expired: mark it
         // (if not already) and ask again rather than acting on a stale answer.
         if (existing.status === 'approved') {
-          await this.approvals.save({ ...existing, status: 'expired' });
+          await this.approvals.save(settled({ ...existing, status: 'expired' }));
         }
       }
     }
@@ -585,7 +586,7 @@ export class WorkflowEngine {
       reversible: step.input['reversible'] !== false,
       payload: step.input,
       targetDigest: digest,
-      ...(review ? { reviewed: review.target } : {}),
+      ...(review ? { reviewed: review.target, ...(review.sends ? { sends: review.sends } : {}) } : {}),
       ...(step.error ? { askedAgainBecause: step.error.slice(0, 500) } : {}),
       stepAttempt: attempt,
       status: 'pending',
@@ -610,7 +611,7 @@ export class WorkflowEngine {
       };
     });
     // Nothing is waiting on this question any more, so it must not be asked.
-    if (!parked) await this.approvals.save({ ...approval, status: 'expired' });
+    if (!parked) await this.approvals.save(settled({ ...approval, status: 'expired' }));
     return { outcome: 'halt' };
   }
 
@@ -623,7 +624,7 @@ export class WorkflowEngine {
     // The expiry window starts at the moment of confirmation, so it bounds the
     // gap between the student agreeing and Motion acting.
     await this.approvals.save({
-      ...approval,
+      ...settled(approval),
       status: approved ? 'approved' : 'denied',
       decidedAt: now.toISOString(),
       expiresAt:
@@ -727,11 +728,17 @@ export class WorkflowEngine {
 
   async cancel(workflowId: string): Promise<Workflow | null> {
     const now = this.now().toISOString();
-    return this.store.update(workflowId, (current) =>
+    const cancelled = await this.store.update(workflowId, (current) =>
       isTerminal(current.status)
         ? null
         : { ...current, status: 'cancelled', lease: null, retryAt: null, updatedAt: now },
     );
+    // A question nobody will act on must not stay open, nor keep what it showed.
+    for (const { approvalId } of cancelled?.steps ?? []) {
+      const open = approvalId ? await this.approvals.get(approvalId) : null;
+      if (open?.status === 'pending') await this.approvals.save(settled({ ...open, status: 'expired' }));
+    }
+    return cancelled;
   }
 
   private async finish(workflowId: string, generation: number, status: WorkflowStatus): Promise<void> {
