@@ -64,7 +64,7 @@ It needs Chrome 116 or newer and works on `brightspace.com`, `desire2learn.com` 
 Node 22.13 or newer within 22, any 24, or 26 and newer.
 
 ```bash
-npm install
+npm ci
 npm run dev:site   # the demo at http://localhost:3300/motion/
 npm run build      # the extension, in dist/
 npm test           # unit, adapter fixture and policy tests
