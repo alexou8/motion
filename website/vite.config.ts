@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
-import { DEMO_HOST } from './demo/course';
+import { DEMO_HOST } from './demo/course.ts';
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
