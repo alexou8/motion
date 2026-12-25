@@ -21,6 +21,7 @@ const BROWSER_SESSION_KEY = 'motion:browser-session';
 const OPERATION_KEY_PREFIX = 'motion:op:';
 const ADOPTED_KEY_PREFIX = 'motion:adopted:';
 export const NAVIGATION_MARKERS_KEY = 'motion.navMarkers';
+const OPENING_KEY_PREFIX = 'motion:opening:';
 
 /** An adoption recorded before its grouping, settled with the group id after. */
 export const adoptionRecordSchema = z.discriminatedUnion('state', [
@@ -94,12 +95,28 @@ export function operationIdOf(url: string | undefined): string | null {
   }
 }
 
-/** True when `url` is the address Motion itself opened this tab with, in this browser session. */
-export async function isOpeningLoad(tabId: number, url: string): Promise<boolean> {
-  const operationId = operationIdOf(url);
-  if (operationId === null) return false;
-  const key = operationKey(operationId);
-  return (await chrome.storage.session.get(key))[key] === tabId;
+/** The page an address leads to, without the parts a page may rewrite as it loads. */
+function destinationOf(url: string): string | null {
+  try {
+    const { origin, pathname } = new URL(url);
+    return `${origin}${pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True once per tab: for the first address it loads, when that is where Motion
+ * sent it. The marker itself proves nothing afterwards, because a link the
+ * student follows can carry it along. The operation record stays, for finding
+ * the tab again after a worker restart.
+ */
+export async function consumeOpeningLoad(tabId: number, url: string): Promise<boolean> {
+  const key = `${OPENING_KEY_PREFIX}${tabId}`;
+  const expected = (await chrome.storage.session.get(key))[key];
+  if (typeof expected !== 'string') return false;
+  await chrome.storage.session.remove(key);
+  return operationIdOf(url) === operationIdOf(expected) && destinationOf(url) === destinationOf(expected);
 }
 
 /**
@@ -217,7 +234,10 @@ export class ChromeTabs implements TabsCapability {
       ...(windowId === undefined ? {} : { windowId }),
     });
     if (created.id === undefined) throw new Error('Chrome did not return a tab id');
-    await chrome.storage.session.set({ [operationKey(operationId)]: created.id });
+    await chrome.storage.session.set({
+      [operationKey(operationId)]: created.id,
+      [`${OPENING_KEY_PREFIX}${created.id}`]: marked,
+    });
     return { tabId: created.id, url: marked, operationId };
   }
 

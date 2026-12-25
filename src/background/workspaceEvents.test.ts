@@ -152,6 +152,7 @@ describe('workspace ownership events', () => {
       ownedTabIds: [7], adoptedTabIds: [], releasedTabIds: [],
     } }));
     sessionStore['motion:op:step-1'] = 7;
+    sessionStore['motion:opening:7'] = 'https://mylearningspace.wlu.ca/page?motion_op=step-1';
     const load = (url: string) => onTabUpdated(7, { url }, { id: 7, groupId: 100, url } as chrome.tabs.Tab);
 
     await load('https://mylearningspace.wlu.ca/page?motion_op=step-1');
@@ -160,6 +161,21 @@ describe('workspace ownership events', () => {
     // A marker for some other tab proves nothing about this one.
     sessionStore['motion:op:step-2'] = 8;
     await load('https://mylearningspace.wlu.ca/page?motion_op=step-2');
+    expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+  });
+
+  it.each([
+    ['a later link that carries the marker along', ['https://mylearningspace.wlu.ca/page?motion_op=step-1', 'https://mylearningspace.wlu.ca/next?motion_op=step-1']],
+    ['the same address again', ['https://mylearningspace.wlu.ca/page?motion_op=step-1', 'https://mylearningspace.wlu.ca/page?motion_op=step-1']],
+    ['somewhere Motion did not send it', ['https://mylearningspace.wlu.ca/elsewhere?motion_op=step-1']],
+  ])('gives the tab to the student for %s', async (_case, urls) => {
+    await putSession(makeSession({ workspace: {
+      groupId: 100, groupTitle: 'Motion · CP363 · Assignment 2', sessionKey: 'session-1',
+      ownedTabIds: [7], adoptedTabIds: [], releasedTabIds: [],
+    } }));
+    sessionStore['motion:op:step-1'] = 7;
+    sessionStore['motion:opening:7'] = 'https://mylearningspace.wlu.ca/page?motion_op=step-1';
+    for (const url of urls) await onTabUpdated(7, { url }, { id: 7, groupId: 100, url } as chrome.tabs.Tab);
     expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
   });
 
