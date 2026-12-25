@@ -187,6 +187,33 @@ describe('reviewing a draft', () => {
     expect(prompt).not.toContain('An unrelated draft.');
   });
 
+  it('sends the draft however much the sources hold, and says when it was cut', async () => {
+    const excerpt = (n: number) => ({ url: `${ORIGIN}/reading-${n}`, title: `Reading ${n}`, kind: 'reading' as const, provenance: 'observed page', excerpt: `Source ${n} `.padEnd(8_000, 's'), excluded: false });
+    await seed([], { context: { sources: [excerpt(1), excerpt(2), excerpt(3)] } } as Partial<AgentSession>);
+    await note('short', 'My thesis is synthetic.');
+    const short = await review({ noteId: 'short' });
+    expect(short.prompt).toContain('My thesis is synthetic.');
+    expect(short.prompt).toContain('Source 1');
+    expect(short.outcome).toEqual({ kind: 'done', result: 'Created a note with OpenAI.' });
+
+    await note('long', `Opening line. ${'d'.repeat(30_000)}`);
+    const long = await review({ noteId: 'long' });
+    expect(long.prompt).toContain('Opening line.');
+    expect(long.prompt).toContain('Source 1');
+    expect(long.prompt.length).toBeLessThanOrEqual(24_000);
+    expect(long.outcome).toMatchObject({ kind: 'done', result: expect.stringMatching(/Only the first [\d,]+ of 30,014 characters of this draft/) });
+    const saved = (await new Repository(await openDatabase(), STORE.notes, noteSchema).all()).records;
+    expect(saved.some(({ blocks }) => /^\[Only the first .*\]\n\nSynthetic review\.$/.test(blocks[0]!.text))).toBe(true);
+  });
+
+  it('contacts nobody about a draft with no text', async () => {
+    await seed([]);
+    await note('blank', '   ');
+    const { outcome, prompt } = await review({ noteId: 'blank' });
+    expect(outcome).toMatchObject({ kind: 'blocked', reason: expect.stringMatching(/nothing was sent/) });
+    expect(prompt).toBe('');
+  });
+
   it('asks which one when several could be meant, and says when there is none', async () => {
     await seed([]);
     expect((await review({})).outcome).toMatchObject({ kind: 'blocked', reason: expect.stringMatching(/no draft/i) });

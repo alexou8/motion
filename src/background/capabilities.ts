@@ -1,7 +1,8 @@
 import type { ActRequest, ReviewedTarget, ReviewTargetResult, SnapshotResult } from '@/core/actor/contracts';
 import { ProviderError, type AIProvider, type TruncationReason } from '@/core/ai/types';
+import { MAX_REQUEST_CHARS, fitPrompt } from '@/core/ai/budget';
 import { buildLayeredPrompt } from '@/core/ai/prompt';
-import { buildStepContext } from '@/core/agent/context';
+import { buildStepContext, type DraftCoverage } from '@/core/agent/context';
 import { validateDestination, type DestinationProvenance } from '@/core/agent/destination';
 import {
   courseSchema,
@@ -682,6 +683,14 @@ function draftToReview(session: AgentSession, notes: readonly Note[], input: Inp
     : 'More than one note could be the draft. Say which one to review.';
 }
 
+/** What to say when a review saw less than the whole draft. */
+function partialReview(coverage: DraftCoverage | null): string | null {
+  if (!coverage || (coverage.sent > 0 && coverage.sent >= coverage.total)) return null;
+  if (coverage.sent === 0) return 'nothing';
+  const count = (value: number) => value.toLocaleString('en-US');
+  return `Only the first ${count(coverage.sent)} of ${count(coverage.total)} characters of this draft fit in one request, so the rest was not reviewed.`;
+}
+
 function providerCapability(
   action: Extract<ActionType, 'generate-draft' | 'summarize' | 'analyze-rubric'>,
   services: CapabilityServices,
@@ -701,9 +710,12 @@ function providerCapability(
       const allNotes = (await new Repository(db, STORE.notes, noteSchema).all()).records;
       const reviewing = action === 'analyze-rubric' ? draftToReview(session, allNotes, context.step.input) : null;
       if (typeof reviewing === 'string') return { kind: 'blocked', reason: reviewing };
+      let coverage: DraftCoverage | null = null;
       // A review sees the one draft it is about, never the notes around it.
-      const notes = reviewing ? [reviewing] : allNotes;
-      const buildPrompt = (currentSession: AgentSession) => buildLayeredPrompt({
+      const material = (currentSession: AgentSession, maxChars: number) => reviewing
+        ? buildStepContext(currentSession, [], { maxChars, draft: reviewing, onDraft: (sent) => { coverage = sent; } })
+        : buildStepContext(currentSession, allNotes, { maxChars });
+      const buildPrompt = (currentSession: AgentSession) => fitPrompt((maxChars) => buildLayeredPrompt({
         systemPolicy: 'You are Motion. Help the student understand and prepare coursework. Do not claim to have completed work the student has not reviewed.',
         userGoal: request,
         // A session title/goal can originate on an LMS page. Trusted state is
@@ -711,10 +723,10 @@ function providerCapability(
         // student/page-derived metadata stays inside the fenced context.
         trustedState: `Session id: ${currentSession.id} (status: ${currentSession.status})`,
         untrusted: [
-          ...buildStepContext(currentSession, notes),
+          ...material(currentSession, maxChars),
           { label: 'session metadata', text: `Title: ${currentSession.title}\nGoal: ${currentSession.goal}` },
         ],
-      });
+      }), MAX_REQUEST_CHARS - request.length);
       const resolved = await services.resolveProvider();
       if (resolved.kind === 'blocked') return { kind: 'blocked', reason: resolved.blocker.message };
       const requestKey = `workflow:${context.intentKey}`;
@@ -726,6 +738,9 @@ function providerCapability(
         const { value: latestSession } = await sessionFor(context);
         if (controller.signal.aborted) return { kind: 'skipped', reason: 'Stopped before contacting the provider.' };
         const prompt = buildPrompt(latestSession);
+        const partial = partialReview(coverage);
+        if (partial === 'nothing')
+          return { kind: 'blocked', reason: 'None of that draft could be included, so nothing was sent. Check that it has text, or shorten the request.' };
         const output = await generate(resolved.provider, resolved.model, request, prompt, controller.signal);
         const current = await context.stillCurrent();
         if (controller.signal.aborted || !current)
@@ -742,7 +757,7 @@ function providerCapability(
             {
               id: crypto.randomUUID(),
               origin: 'generated',
-              text: output,
+              text: partial ? `[${partial}]\n\n${output}` : output,
               generatedBy: resolved.providerId,
               createdAt: now,
             },
@@ -766,7 +781,7 @@ function providerCapability(
         }));
         return {
           kind: 'done',
-          result: `Created a ${action === 'generate-draft' ? 'draft' : 'note'} with ${resolved.displayName}.`,
+          result: `Created a ${action === 'generate-draft' ? 'draft' : 'note'} with ${resolved.displayName}.${partial ? ` ${partial}` : ''}`,
         };
       } catch (error) {
         return {

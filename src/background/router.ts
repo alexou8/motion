@@ -1,4 +1,5 @@
 import type { TruncationReason } from '@/core/ai/types';
+import { MAX_HISTORY_CHARS, MAX_REQUEST_CHARS, fitPrompt } from '@/core/ai/budget';
 import type { Message } from '@/core/messaging';
 import {
   checklistSchema,
@@ -804,7 +805,7 @@ async function handleComposeDraft(message: Extract<Message, { type: 'compose-dra
   const allNotes = await noteRepo.all();
   const relevantNotes = allNotes.records.filter((note) => note.courseId === courseId);
 
-  const composed = composeDraftPrompt({
+  const compose = (maxNoteChars: number) => composeDraftPrompt({
     kind: message.kind,
     title: message.title,
     requirements: checklist?.items ?? [],
@@ -812,18 +813,21 @@ async function handleComposeDraft(message: Extract<Message, { type: 'compose-dra
     ...(message.existingDraft ? { existingDraft: message.existingDraft } : {}),
     ...(message.studentDirection ? { studentDirection: message.studentDirection } : {}),
     ...(message.targetWords ? { targetWords: message.targetWords } : {}),
+    maxNoteChars,
   });
+  const system = compose(0).instruction;
+  const prompt = fitPrompt((noteChars) => buildPrompt(compose(noteChars)), MAX_REQUEST_CHARS - system.length);
 
   let draft: string;
   let truncated: TruncationReason | null = null;
   try {
     draft = await resolved.provider.generate({
-      system: composed.instruction,
-      messages: [{ role: 'user', content: buildPrompt(composed) }],
+      system,
+      messages: [{ role: 'user', content: prompt }],
       model: resolved.model,
       // Words are not tokens, and current models spend some of the budget
       // reasoning before they write; leave room so drafts are not cut off.
-      ...(composed.targetWords ? { maxOutputTokens: Math.max(1_024, composed.targetWords * 2) } : {}),
+      ...(message.targetWords ? { maxOutputTokens: Math.max(1_024, message.targetWords * 2) } : {}),
       onTruncated: (reason) => { truncated = reason; },
     });
   } catch (error) {
@@ -930,19 +934,22 @@ export async function handleAskAboutPage(
     };
   }
   try {
-    const prompt = composeChatPrompt({
+    const compose = (maxHistoryChars: number) => composeChatPrompt({
+      maxHistoryChars,
       pageTitle: content.title,
       pageText: content.text,
       headings: content.headings,
       question: message.question,
       history: message.history,
     });
+    const system = compose(0).instruction;
+    const fitted = fitPrompt((historyChars) => buildPrompt(compose(historyChars)), MAX_REQUEST_CHARS - system.length);
     let truncated: TruncationReason | null = null;
     const answer = model
-      ? await model.generate({ ...prompt, targetWords: 250 })
+      ? await model.generate({ ...compose(MAX_HISTORY_CHARS), targetWords: 250 })
       : await provider!.provider.generate({
-          system: prompt.instruction,
-          messages: [{ role: 'user', content: buildPrompt(prompt) }],
+          system,
+          messages: [{ role: 'user', content: fitted }],
           model: provider!.model,
           maxOutputTokens: 1_024,
           onTruncated: (reason) => { truncated = reason; },

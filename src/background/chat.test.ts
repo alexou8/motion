@@ -124,6 +124,21 @@ describe('asking about a page', () => {
     expect(result.reason).not.toContain('Page text');
   });
 
+  it('keeps a long conversation within the size of one request', async () => {
+    await observe();
+    const requests: { system: string; messages: { content: string }[] }[] = [];
+    resolveOverride.current = async () => ({
+      kind: 'ready', providerId: 'openai', model: 'gpt-synthetic', displayName: 'OpenAI', cloud: true,
+      provider: { generate: async (request: (typeof requests)[number]) => { requests.push(request); return 'Yes.'; } },
+    } as unknown as ProviderResolution);
+    const history = Array.from({ length: 12 }, (_, index) => ({ role: 'student' as const, text: `Question ${index}`.padEnd(4_000, '.') }));
+    await handleAskAboutPage({ type: 'ask-about-page', tabId: TAB, question: 'q'.repeat(2_000), history });
+    const [{ system, messages }] = requests as [(typeof requests)[number]];
+    expect(system.length + messages[0]!.content.length).toBeLessThanOrEqual(24_000);
+    expect(messages[0]!.content).toContain('Question 11');
+    expect(messages[0]!.content).not.toContain('Question 0.');
+  });
+
   it('routes a parsed worker message', async () => {
     await observe();
     const result = await handleMessage(askAboutPageSchema.parse({ type: 'ask-about-page', tabId: TAB, question: 'q', history: [] }));

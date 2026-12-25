@@ -1,4 +1,5 @@
 import { type TruncationReason, ProviderError } from '@/core/ai/types';
+import { MAX_REQUEST_CHARS, recentTurns, requestChars } from '@/core/ai/budget';
 import { buildAgentPrompt } from '@/core/agent/prompt';
 import { buildStepContext } from '@/core/agent/context';
 import { fallbackPlan } from '@/core/agent/fallback';
@@ -580,12 +581,13 @@ export async function runModelTurn(
       tasks: prepared.tasks.filter((task) => !excludedUrls.has(task.provenance.sourceUrl)),
       notes: prepared.notes, snapshots: prepared.snapshots,
       tabs: [...prepared.refs.tabByRef.values()].filter((tab) => !excludedUrls.has(tab.url)) });
-    const prompt = buildAgentPrompt({ session: beforeStream, goalText: studentText, refs,
-      stepContext: buildStepContext(beforeStream, prepared.notes) });
-    const messages = beforeStream.conversation.slice(-12).map((entry) => ({
+    const messages = recentTurns(beforeStream.conversation.slice(-12).map((entry) => ({
       role: entry.role === 'student' ? 'user' as const : 'assistant' as const,
-      content: entry.text.slice(0, 4_000),
-    }));
+      content: entry.text,
+    })));
+    const prompt = buildAgentPrompt({ session: beforeStream, goalText: studentText, refs,
+      stepContext: buildStepContext(beforeStream, prepared.notes),
+      maxChars: MAX_REQUEST_CHARS - requestChars({ system: '', messages }) });
     // A session turn is a structured plan, so a reply the provider flagged as
     // cut short, declined or incomplete is never committed even when the text
     // happens to parse: a plan missing its last steps would run as if whole.

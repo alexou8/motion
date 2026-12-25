@@ -6,6 +6,7 @@
  * outlive a `forget()`).
  */
 
+import { assertWithinRequestLimit } from '@/core/ai/budget';
 import { redactSecrets } from '@/core/ai/redact';
 import { explainProviderError, timeoutMessage } from '@/core/ai/explain';
 import {
@@ -87,6 +88,7 @@ const openAIIncompleteSchema = z.object({
 const openAIErrorSchema = z.object({ type: z.literal('error') });
 
 function buildBody(req: GenerateRequest, model: string, stream: boolean) {
+  assertWithinRequestLimit(req);
   // JSON mode requires an instruction in a system, user, or developer input
   // message. `instructions` is intentionally retained as the full Motion
   // policy, but is not an input item for that API validation.

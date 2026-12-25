@@ -591,6 +591,42 @@ describe('model turn single flight', () => {
     expect(stored?.conversation.map((entry) => entry.text)).toContain('Summarize that.');
   });
 
+  it('keeps the whole request, history included, within the stated limit', async () => {
+    const db = await openDatabase();
+    const filler = (text: string) => text.padEnd(4_000, '.');
+    await sessionRepository(db).put(session({
+      status: 'active', pendingModelRequest: null,
+      conversation: Array.from({ length: 11 }, (_, index) => ({
+        id: `turn-${index}`, role: index % 2 === 0 ? 'student' as const : 'motion' as const, text: filler(`Turn ${index}`), at: NOW,
+      })),
+      context: { sources: [1, 2, 3].map((n) => ({
+        url: `https://school.brightspace.com/reading-${n}`, title: `Reading ${n}`, kind: 'reading' as const, provenance: 'observed page', excluded: false, excerpt: 's'.repeat(8_000),
+      })) },
+    }));
+    db.close();
+    let sent: { system: string; messages: { role: string; content: string }[] } | null = null;
+    const provider = {
+      id: 'openai' as const, displayName: 'OpenAI',
+      capabilities: async () => ({ streaming: true, cancellation: true, backgroundExecution: true, cloud: true, requiresKey: true, structuredOutput: true }),
+      availability: async () => ({ status: 'available' as const, message: '' }),
+      generate: async () => '',
+      stream: async function* (request: { system: string; messages: { role: string; content: string }[] }) {
+        sent = request;
+        yield '{"reply":"Ready.","plan":[]}';
+      },
+    };
+    await runModelTurn('session-1', filler('Now this.'), {
+      tabs: new FakeTabs(),
+      resolveProvider: async () => ({ kind: 'ready' as const, provider, providerId: 'openai' as const, model: 'gpt-synthetic', displayName: 'OpenAI', cloud: true }),
+    });
+    const { system, messages } = sent!;
+    expect(system.length + messages.reduce((sum, { content }) => sum + content.length, 0)).toBeLessThanOrEqual(24_000);
+    expect(messages.at(-1)?.content).toMatch(/^Now this\./);
+    // There is still room for what the course said.
+    expect(system).toContain('Reading 1');
+    expect(system).toContain('ssssssssss');
+  });
+
   it('does not resurrect a model plan over a concurrent session mutation', async () => {
     const db = await openDatabase();
     await sessionRepository(db).put(session({ status: 'active', pendingModelRequest: null }));

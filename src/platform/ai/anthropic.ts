@@ -2,6 +2,7 @@
  * Anthropic adapter (ARCH D4 / VISION §12, §15, §17).
  */
 
+import { assertWithinRequestLimit } from '@/core/ai/budget';
 import { redactSecrets } from '@/core/ai/redact';
 import { explainProviderError, timeoutMessage } from '@/core/ai/explain';
 import {
@@ -98,6 +99,7 @@ export function supportsEffort(model: string): boolean {
 }
 
 function buildBody(req: GenerateRequest, model: string, stream: boolean) {
+  assertWithinRequestLimit(req);
   return {
     model,
     system: req.system,

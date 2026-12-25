@@ -1,3 +1,4 @@
+import { MAX_REQUEST_CHARS } from '../ai/budget';
 import { buildLayeredPrompt, type UntrustedItem } from '../ai/prompt';
 import { composeDraftPrompt, buildPrompt as buildComposePrompt, type ComposeInput } from '../assist/compose';
 import type { AgentSession } from '../session';
@@ -11,7 +12,6 @@ import type { RefTables } from './refs';
  * can never forge a section header or escape its fence.
  */
 
-const MAX_PROMPT_CHARS = 24_000;
 const MAX_PAGE_CONTENT_CHARS = 6_000;
 const MAX_TRUSTED_STATE_CHARS = 6_000;
 const TRUNCATION_MARKER = '\n…[truncated]';
@@ -48,6 +48,8 @@ export interface BuildAgentPromptInput {
   policyNotes?: string[];
   /** Bounded page/note excerpts selected for this step. Always untrusted. */
   stepContext?: UntrustedItem[];
+  /** What the rest of the request leaves for the prompt. */
+  maxChars?: number;
 }
 
 function summarizeTrustedState(input: BuildAgentPromptInput): string {
@@ -143,6 +145,7 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
 
 /** Builds the full four-section agent prompt for one turn. */
 export function buildAgentPrompt(input: BuildAgentPromptInput): string {
+  const maxChars = input.maxChars ?? MAX_REQUEST_CHARS;
   const untrusted = buildUntrustedItems(input);
   const build = (items: UntrustedItem[]) => buildLayeredPrompt({
     systemPolicy: SYSTEM_POLICY,
@@ -151,19 +154,19 @@ export function buildAgentPrompt(input: BuildAgentPromptInput): string {
     untrusted: items,
   });
   let prompt = build(untrusted);
-  if (prompt.length <= MAX_PROMPT_CHARS) return prompt;
+  if (prompt.length <= maxChars) return prompt;
 
   // Truncate content before assembly. Truncating the finished string can cut a
   // closing fence and turn hostile text into trusted-looking prompt material.
   const baseLength = build([]).length;
-  const available = Math.max(0, MAX_PROMPT_CHARS - baseLength);
+  const available = Math.max(0, maxChars - baseLength);
   const perItem = untrusted.length > 0 ? Math.floor(available / untrusted.length) : 0;
   const fitted = untrusted.map((item) => ({
     ...item,
     text: truncate(item.text, Math.max(0, perItem - item.label.length - 80)),
   }));
   prompt = build(fitted);
-  return prompt.length <= MAX_PROMPT_CHARS ? prompt : build([]);
+  return prompt.length <= maxChars ? prompt : build([]);
 }
 
 /**
