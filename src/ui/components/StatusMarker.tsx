@@ -18,10 +18,20 @@ export interface StatusMarkerProps {
   className?: string;
 }
 
+/** Written out in full: Tailwind drops any class it cannot find in the source. */
+const markerClasses: Record<MarkerState, string> = {
+  pending: 'motion-marker-pending',
+  active: 'motion-marker-active',
+  done: 'motion-marker-done',
+  blocked: 'motion-marker-blocked',
+  skipped: 'motion-marker-skipped',
+  failed: 'motion-marker-failed',
+};
+
 export function StatusMarker({ state, label = markerLabels[state], className }: StatusMarkerProps) {
   return (
     <span
-      className={cn('motion-marker size-4', `motion-marker-${state}`, className)}
+      className={cn('motion-marker size-4', markerClasses[state], className)}
       role="img"
       aria-label={label}
       data-state={state}
