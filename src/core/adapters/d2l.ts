@@ -3,6 +3,7 @@ import {
   EXTRACTION_VERSION,
   type Course,
   type CourseTask,
+  type DateMention,
   type DueDate,
   type PageContent,
   type PageType,
@@ -25,6 +26,7 @@ import {
   openShadowMatches,
   readablePageText,
 } from './dom';
+import { d2lDateMentions } from './d2lDateMentions';
 import type { AdapterInput, LearningPlatformAdapter, PageDetection } from './types';
 import { evaluateAssessmentContext } from '@/core/policy/assessment';
 
@@ -217,6 +219,13 @@ function inNavigationRegion(element: Element): boolean {
 }
 
 const READ_ACTIONS: readonly ActionType[] = ['read-page', 'extract-deadlines', 'extract-requirements'];
+/**
+ * Pages that carry the instructor's own text. Discussions are left out because
+ * other students write there; lists and grades state dates in fields instead.
+ */
+const MENTION_PAGE_TYPES: ReadonlySet<PageType> = new Set<PageType>([
+  'announcements', 'content-module', 'content-topic', 'assignment', 'course-home',
+]);
 const ASSESSMENT_READ_ACTIONS: readonly ActionType[] = ['read-page'];
 
 type RouteTask = {
@@ -950,6 +959,35 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
       }
     }
     return [...tasks.values()];
+  }
+
+  extractDateMentions(input: AdapterInput): DateMention[] {
+    const pageType = this.detectPage(input)?.pageType ?? 'unsupported';
+    const course = courseExternalId(input.url);
+    if (!course || !MENTION_PAGE_TYPES.has(pageType)) return [];
+    const taskIdForHref = (raw: string): string | null => {
+      const href = safeTaskHref(raw, input.url);
+      const route = href && courseExternalId(href) === course ? pageTypeFromTaskHref(href) : null;
+      const entity = href && route ? entityIdFromHref(href, route.kind) : null;
+      return route && entity ? d2lTaskId(course, route.kind, entity) : null;
+    };
+    const own = pageType === 'assignment' ? taskIdForHref(input.url) : null;
+    return d2lDateMentions({
+      document: input.document,
+      courseId: `d2l:${course}`,
+      provenance: {
+        sourceUrl: canonicalUrl(input.url),
+        pageTitle: pageTitle(input.document),
+        platformId: this.id,
+        pageType,
+        capturedAt: input.now.toISOString(),
+        extractionVersion: EXTRACTION_VERSION,
+        strategy: 'course-text',
+      },
+      ...(own ? { ownTaskId: own } : {}),
+      navigationSelector: NAVIGATION_REGION_SELECTOR,
+      taskIdForHref,
+    });
   }
 
   extractPageContent(input: AdapterInput): PageContent {

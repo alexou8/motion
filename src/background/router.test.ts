@@ -1254,3 +1254,43 @@ describe('popup workspace relevance', () => {
     expect(popupActionsFor(state)).toContain('start-workspace');
   });
 });
+
+describe('dates found in course text', () => {
+  const NEWS = 'https://mylearningspace.wlu.ca/d2l/lms/news/main.d2l?ou=363';
+  const announce = (text: string, tasks: CourseTask[] = []) => handleMessage({
+    type: 'extraction-result', requestId: '00000000-0000-4000-8000-000000000000', url: NEWS, course: null, tasks, content: null, warnings: [],
+    dateMentions: [{
+      text, courseId: task().courseId, links: [],
+      provenance: { ...task().provenance, sourceUrl: NEWS, pageType: 'announcements', capturedAt: '2026-10-01T16:00:00.000Z' },
+    }],
+  });
+  const title = 'Synthetic circuits lab';
+  const row = () => task({ title, due: { iso: '2026-10-20T03:59:00.000Z', raw: 'Due Oct 19, 2026 11:59 PM', zoneEvidence: 'assumed-local', timeAssumed: false, confidence: 'high' } });
+
+  it('are kept beside the date Brightspace shows, never in place of it', async () => {
+    await (await tasksRepo()).put(row());
+    await announce(`${title} is due October 14, 2026 at 11:59 PM.`);
+    const stored = (await (await tasksRepo()).get(row().id))!;
+    expect(stored.deadlineReadings?.map((entry) => [entry.source, entry.standing])).toEqual([['assignment-page', 'observed'], ['announcement', 'observed']]);
+    expect(stored.studentEdited).toBe(false);
+  });
+
+  it('change nothing when they name no known task', async () => {
+    await (await tasksRepo()).put(row());
+    await announce('Something else entirely is due October 14, 2026.');
+    expect(await (await tasksRepo()).get(row().id)).toEqual(row());
+  });
+
+  it('cannot carry an answer the student never gave', async () => {
+    await announce('Nothing here.', [{
+      ...row(), studentEdited: true,
+      statusEvidence: [{ claim: 'submitted', raw: 'x', source: 'student', observedAt: '2026-10-01T16:00:00.000Z' }],
+      corrections: [{ field: 'title', originalValue: 'a', correctedValue: 'b', correctedAt: '2026-10-01T16:00:00.000Z' }],
+      deadlineDecision: { kind: 'source', readingId: 'x', decidedAt: '2026-10-01T16:00:00.000Z', basis: [] },
+    }]);
+    const stored = (await (await tasksRepo()).get(row().id))!;
+    expect(stored).toMatchObject({ studentEdited: false, corrections: [] });
+    expect(stored.deadlineDecision ?? null).toBeNull();
+    expect(stored.statusEvidence ?? []).toEqual([]);
+  });
+});

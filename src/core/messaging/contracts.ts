@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { courseSchema, courseTaskSchema, MAX_DEADLINE_READINGS, pageContentSchema, pageTypeSchema } from '../domain';
+import { courseSchema, courseTaskSchema, dateMentionSchema, MAX_DATE_MENTIONS, MAX_DEADLINE_READINGS, pageContentSchema, pageTypeSchema } from '../domain';
 import { SESSION_MESSAGE_SCHEMAS } from './sessionContracts';
 import { popupActionSchema } from '../view/popup';
 import { DOCUMENT_MESSAGE_SCHEMAS } from '../documents/library';
@@ -50,6 +50,8 @@ export const extractionResultSchema = z.object({
   url: z.string().url(),
   course: courseSchema.nullable(),
   tasks: z.array(courseTaskSchema).max(LIMITS.taskCount).default([]),
+  /** Course text that states a date, matched to coursework by the worker. */
+  dateMentions: z.array(dateMentionSchema).max(MAX_DATE_MENTIONS).optional(),
   content: pageContentSchema.nullable(),
   warnings: z.array(boundedString(500)).max(LIMITS.warningCount).default([]),
 });

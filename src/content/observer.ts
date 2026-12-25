@@ -135,6 +135,7 @@ export function extract(requestId: string): void {
       url,
       course: null,
       tasks: [],
+      dateMentions: [],
       content: null,
       warnings: [assessment.reason],
     });
@@ -175,6 +176,7 @@ export function extract(requestId: string): void {
     url,
     course: adapter.extractCourse(input),
     tasks,
+    dateMentions: adapter.extractDateMentions(input),
     content: adapter.extractPageContent(input),
     warnings: warnings.slice(0, LIMITS.warningCount).map(boundedWarning),
   });

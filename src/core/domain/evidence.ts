@@ -118,3 +118,23 @@ export const deadlineDecisionSchema = z.object({
   basis: z.array(z.string()).max(MAX_DEADLINE_READINGS),
 });
 export type DeadlineDecision = z.infer<typeof deadlineDecisionSchema>;
+
+export const MAX_DATE_MENTIONS = 100;
+
+/**
+ * A piece of course text with a date in it, before anyone decides what the
+ * date is about. The adapter reports it as written; src/core/deadlines does
+ * the matching.
+ */
+export const dateMentionSchema = z.object({
+  text: z.string().min(1).max(600),
+  courseId: z.string().min(1).max(200),
+  /** The heading it stands under, such as an announcement's title. */
+  heading: z.string().max(300).optional(),
+  /** Links inside the text that lead to known kinds of coursework. */
+  links: z.array(z.object({ taskId: z.string().min(1).max(500), label: z.string().max(300) }).strict()).max(20),
+  /** Set when the text is on one item's own page. */
+  ownTaskId: z.string().max(500).optional(),
+  provenance: provenanceSchema,
+}).strict();
+export type DateMention = z.infer<typeof dateMentionSchema>;

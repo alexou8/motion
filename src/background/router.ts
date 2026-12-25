@@ -20,7 +20,7 @@ import {
   toRequirements,
   unsupportedClaims,
 } from '@/core/assist';
-import { dueFromStudent, ledgerOf, localZone, openReadingIds, resolveDeadline, type DeadlineResolution } from '@/core/deadlines';
+import { applyReadings, dueFromStudent, ledgerOf, localZone, matchMentions, openReadingIds, resolveDeadline, type DeadlineResolution } from '@/core/deadlines';
 import { studentStatus } from '@/core/status';
 import { explainAvailability, type LanguageModelCapability } from '@/platform/languageModel';
 import { approvalRequestSchema } from '@/core/policy';
@@ -32,7 +32,7 @@ import { IndexedDbWorkflowStore } from '@/core/storage/workflowStore';
 import { EMPTY_PANEL_STATE, popupLauncherStateSchema, type PanelState, type PopupAction, type PopupLauncherState } from '@/core/view';
 import { createEngine } from './recovery';
 import { adapterById, resolveAdapter } from '@/core/adapters';
-import type { Course } from '@/core/domain';
+import type { Course, DateMention } from '@/core/domain';
 import { isTerminal } from '@/core/workflows';
 import { selectWorkspaceSources, workspaceOwnership, workspacePageUrl } from '@/core/workspace';
 import { sessionTitle } from '@/core/session';
@@ -408,7 +408,40 @@ export async function forgetTab(tabId: number): Promise<void> {
 async function handleExtraction(
   message: Extract<Message, { type: 'extraction-result' }>,
 ): Promise<{ courses: number; tasks: number }> {
-  return upsertExtractedRecords(message.course ? [message.course] : [], message.tasks);
+  const result = await upsertExtractedRecords(message.course ? [message.course] : [], message.tasks.map(asObserved));
+  // The row for a link or a title has to exist before text can be matched to it.
+  if (await recordDateMentions(message.dateMentions ?? [])) await announceCourseworkChange();
+  return result;
+}
+
+/**
+ * A page can only report what it shows. Answers and corrections come from the
+ * student through the panel, so none are accepted from an extraction.
+ */
+function asObserved(task: CourseTask): CourseTask {
+  const { deadlineReadings: _readings, deadlineDecision: _decision, deadlineMoveSeenAt: _seen, statusReview: _review, ...observed } = task;
+  return {
+    ...observed,
+    ...(task.statusEvidence ? { statusEvidence: task.statusEvidence.filter((entry) => entry.source !== 'student') } : {}),
+    corrections: [],
+    studentEdited: false,
+  };
+}
+
+/** Adds dates found in course text to the tasks they are about. */
+async function recordDateMentions(mentions: readonly DateMention[]): Promise<boolean> {
+  if (mentions.length === 0) return false;
+  const db = await openDatabase();
+  const { records: tasks } = await new Repository(db, STORE.tasks, courseTaskSchema).all();
+  const options = { now: new Date(), timeZone: localZone() };
+  let changed = false;
+  for (const [taskId, readings] of matchMentions(mentions, tasks, options.timeZone)) {
+    await updateTask(db, taskId, (task) => {
+      changed = true;
+      return { ...applyReadings(task, readings, options), updatedAt: options.now.toISOString() };
+    });
+  }
+  return changed;
 }
 
 /** Shared W1 upsert path for page extraction and all-course discovery. */

@@ -180,7 +180,8 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
   const { readings, decision } = ledgerOf(task);
   const all = readings.filter(dated);
   const setAside: DeadlineVerdict['setAside'] = [];
-  const suggestions = all.filter((entry) => entry.standing === 'suggested' && entry.supersededAt === null);
+  const offered = all.filter((entry) =>
+    entry.standing === 'suggested' && entry.supersededAt === null && deadlineInstant(entry.due, timeZone) >= now.getTime());
   const current = all.filter((entry) => entry.standing === 'observed' && entry.supersededAt === null);
   const weaker = current.filter((entry) => entry.tentative);
   for (const reading of weaker) setAside.push({ reading, reason: 'weaker-reading' });
@@ -203,7 +204,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
       state: unreadable ? 'uncertain' : 'none',
       due: task.due, driver: null, groups: [], gap: null, midnightSlip: false, move: null,
       caveats: unreadable ? ['unreadable'] : [],
-      setAside, suggestions, decidedByStudent: false,
+      setAside, suggestions: offered, decidedByStudent: false,
     };
   }
 
@@ -240,6 +241,8 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
   }
 
   const groups = group(live, options);
+  // A possible match that repeats a date already in hand asks nothing useful.
+  const suggestions = offered.filter((entry) => !groups.some(({ lead }) => agree(lead.due, entry.due, timeZone)));
   const leading = groups.find((entry) => !entry.passed) ?? groups.at(-1)!;
   const driver = leading.lead;
   const conflict = groups.length > 1;

@@ -1,5 +1,5 @@
 import type { ActionType } from '@/core/policy';
-import type { Course, CourseTask, PageContent, PageType, Confidence } from '@/core/domain';
+import type { Course, CourseTask, DateMention, PageContent, PageType, Confidence } from '@/core/domain';
 
 export interface AdapterInput {
   readonly url: string;
@@ -30,6 +30,8 @@ export interface LearningPlatformAdapter {
   detectPage(input: AdapterInput): PageDetection | null;
   extractCourse(input: AdapterInput): Course | null;
   extractTasks(input: AdapterInput): CourseTask[];
+  /** Course text on this page that states a date, unmatched and uninterpreted. */
+  extractDateMentions(input: AdapterInput): DateMention[];
   extractPageContent(input: AdapterInput): PageContent;
   getSupportedActions(pageType: PageType): readonly ActionType[];
 }
