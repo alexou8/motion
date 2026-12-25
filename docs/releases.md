@@ -1,16 +1,15 @@
 # Motion builds and releases
 
-Motion ships through the Chrome Web Store for students, and distributes
-unpacked developer builds on GitHub for review and testing. The GitHub
-workflows do not publish to the Chrome Web Store or change the extension's
-version automatically; store releases are uploaded by hand from a tagged
-version (see `CHROMEWEBSTORE.md`).
+Motion is distributed as unpacked builds on GitHub. It is not in the Chrome Web
+Store: the listing has not been submitted or approved. The GitHub workflows do
+not publish to the store or change the extension's version automatically. When
+it is submitted, the package will be uploaded by hand from a tagged version (see
+`CHROMEWEBSTORE.md`).
 
 ## Download channels
 
 | Channel                | Download                                                                                                                  | Behaviour                                                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Chrome Web Store       | The published listing                                                                                                     | The supported channel for students. Chrome installs updates automatically; no developer mode or manual reload is needed.      |
 | Main development build | [motion-extension-latest.zip](https://github.com/alexou8/motion/releases/download/main-build/motion-extension-latest.zip) | Refreshed after a validated push to `main`, including merged pull requests. A prerelease that may include unfinished features. |
 | Versioned release      | [Latest versioned release](https://github.com/alexou8/motion/releases/latest)                                             | Published by a matching `vX.Y.Z` tag. Published assets are never replaced by these workflows.                                  |
 | Branch or pull request | The **Build** run's Artifacts section                                                                                     | An unpacked extension for review; artifacts expire after 30 days and require GitHub access.                                    |
@@ -115,6 +114,28 @@ Get-FileHash .\motion-extension-latest.zip -Algorithm SHA256
 ```
 
 Compare that result with the matching filename's digest in `SHA256SUMS`.
+
+## Release gate for the keychain companion
+
+CI covers the companion's protocol, framing, installer and archive on Linux with
+synthetic vaults. It does not cover a real vault. `npm run test:keychain-browser`
+does, but it needs a visible, branded Google Chrome and the login Keychain of a
+signed-in macOS user, so it exits with `SKIP` anywhere else and is not a hosted
+CI job. Its result on a hosted runner has not been established.
+
+Before tagging a release that changes `native/`, `src/platform/ai/secrets.ts` or
+the companion permission, run this on a Mac with Google Chrome in `/Applications`:
+
+```sh
+npm ci
+npm run build:e2e-keychain
+npm run test:keychain-browser
+```
+
+It uses a synthetic key, an isolated Chrome profile and an isolated companion
+folder. Record the macOS and Chrome versions, the commit and the number of
+passed checks in the release pull request. A `SKIP` line is not a pass. Without
+that record, do not claim the companion was verified for the release.
 
 ## Recover a failed publication
 
