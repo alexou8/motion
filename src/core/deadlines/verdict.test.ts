@@ -147,6 +147,20 @@ describe('conflict', () => {
     expect(shape[0]).toEqual(shape[1]);
   });
 
+  it('does not let one unzoned time vouch for two stated times that disagree', () => {
+    // 10:00 with no zone could be either of the others. They cannot be each other.
+    const said = [
+      read('assignment-page', 'Due Oct 16, 2026 6:00 AM', SEP_1),
+      read('calendar', 'Due 2026-10-16T11:00:00Z', SEP_1),
+      read('announcement', 'due 2026-10-16T12:00:00Z', SEP_1),
+    ];
+    for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0]]) {
+      const verdict = reconcileDeadline(visits(...order.map((index) => said[index]!)), at(SEP_5));
+      expect(verdict).toMatchObject({ state: 'conflict', due: { iso: '2026-10-16T10:00:00.000Z' } });
+      expect(verdict.groups.flatMap((group) => group.readings)).toHaveLength(3);
+    }
+  });
+
   it('keeps last term’s syllabus out of it, and says so', () => {
     const verdict = reconcileDeadline(visits(
       read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
@@ -320,6 +334,16 @@ describe('the student decides', () => {
     // The same page moving the time by as little is still a change to report.
     task = applyReadings(task, [read('assignment-page', 'Due Oct 16, 2026 4:00 PM', SEP_8)], at(SEP_8));
     expect(reconcileDeadline(task, at(SEP_8))).toMatchObject({ state: 'conflict', due: { iso: '2026-10-16T20:00:00.000Z' } });
+  });
+
+  it('does not take a new LMS date for the overruled one because a zone could explain it', () => {
+    const overruled = correct(visits(read('assignment-page', 'Due Oct 16, 2026 5:00 PM', SEP_1)), 'Oct 16, 2026 7:00 PM', SEP_5);
+    // 4:00 PM in Toronto, with its zone stated: an hour from the date the student replaced.
+    const task = applyReadings(overruled, [read('calendar', 'Due 2026-10-16T20:00:00Z', SEP_8)], at(SEP_8));
+    expect(reconcileDeadline(task, at(SEP_8))).toMatchObject({ state: 'conflict', due: { iso: '2026-10-16T20:00:00.000Z' } });
+    // The overruled date itself, repeated with a zone, is still not news.
+    const repeated = applyReadings(overruled, [read('calendar', 'Due 2026-10-16T21:00:00Z', SEP_8)], at(SEP_8));
+    expect(reconcileDeadline(repeated, at(SEP_8))).toMatchObject({ state: 'agreed', decidedByStudent: true });
   });
 
   it('leads with the chosen source when another says the same time in another zone', () => {

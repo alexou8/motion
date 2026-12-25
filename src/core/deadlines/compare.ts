@@ -54,6 +54,15 @@ export function agree(a: Dated, b: Dated, timeZone: string): boolean {
 }
 
 /**
+ * Whether one date is the other in different words. Unlike `agree`, a gap that
+ * only a zone could explain does not count: it says two dates may be one, not
+ * that they are, and so cannot be carried from one date to the next.
+ */
+export function restates(a: Dated, b: Dated, timeZone: string): boolean {
+  return agree(a, b, timeZone) && relate(a, b, timeZone) !== 'zone';
+}
+
+/**
  * True for the pair instructors create by typing "midnight": 12:00 AM at the
  * *start* of a day against 11:59 PM at the end of it, almost a day apart.
  */
@@ -67,12 +76,29 @@ export function isStartOfDaySlip(a: Dated, b: Dated, timeZone: string): boolean 
 
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
 
-/** "7 days", "6 hours 59 minutes". Calendar days, so DST never shows as an hour. */
+/** Whether two dates were read off different clocks. Zones that agree at both moments are one clock. */
+function differentClocks(a: Dated, b: Dated, timeZone: string): boolean {
+  const [one, other] = [usableZone(a.timeZone, timeZone), usableZone(b.timeZone, timeZone)];
+  return [a.iso, b.iso].some((iso) => civilTime(iso, one).minute !== civilTime(iso, other).minute);
+}
+
+/**
+ * "7 days", "6 hours 59 minutes". Calendar days on one clock, so DST never
+ * shows as an hour. Across two clocks a calendar day means nothing, and the
+ * student sees both dates on their own, so the time between them is stated.
+ */
 export function describeGap(a: Dated, b: Dated, timeZone: string): string {
   const from = civilTime(a.iso, usableZone(a.timeZone, timeZone));
   const to = civilTime(b.iso, usableZone(b.timeZone, timeZone));
   const days = Math.abs(from.day - to.day);
   const elapsed = Math.round(Math.abs(Date.parse(a.iso) - Date.parse(b.iso)) / MINUTE);
+  if (!a.timeAssumed && !b.timeAssumed && differentClocks(a, b, timeZone)) {
+    const whole = elapsed >= 48 * 60 ? Math.floor(elapsed / (24 * 60)) : 0;
+    const rest = elapsed - whole * 24 * 60;
+    return [
+      [whole, 'day'], [Math.floor(rest / 60), 'hour'], [rest % 60, 'minute'],
+    ].flatMap(([count, unit]) => (count ? [plural(Number(count), String(unit))] : [])).join(' ');
+  }
   if (a.timeAssumed || b.timeAssumed || from.minute === to.minute || elapsed >= 48 * 60)
     return plural(days, 'day');
   if (elapsed >= 24 * 60) return 'more than a day';

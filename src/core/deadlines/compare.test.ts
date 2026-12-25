@@ -53,6 +53,11 @@ describe('describeGap', () => {
     ['Due Oct 14, 2025 5:00 PM', 'Due Oct 14, 2025 11:59 PM', '6 hours 59 minutes'],
     ['Due Oct 14, 2025 11:59 PM', 'Due Oct 15, 2025 5:00 PM', '17 hours 1 minute'],
     ['Due Oct 14, 2025', 'Due Oct 16, 2025 5:00 PM', '2 days'],
+    // The same clock face two days apart in two zones is 44 hours for the student, not 2 days.
+    ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-16T23:59:00Z', '44 hours'],
+    ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-18T23:59:00Z', '3 days 20 hours'],
+    // Two zones on the same clock are one zone.
+    ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-21T23:59:00-04:00', '7 days'],
   ])('%s to %s is %s', (left, right, expected) => {
     expect(describeGap(due(left), due(right), TZ)).toBe(expected);
   });

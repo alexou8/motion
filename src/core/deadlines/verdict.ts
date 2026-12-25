@@ -1,6 +1,6 @@
 import type { CourseTask, DeadlineReading, DeadlineSource, DueDate } from '../domain';
 import { civilTime, endOfCivilDay, usableZone } from './civil';
-import { agree, describeGap, isDated, isStartOfDaySlip, relate } from './compare';
+import { agree, describeGap, isDated, isStartOfDaySlip, relate, restates } from './compare';
 import { isStructured, ledgerOf } from './ledger';
 
 /**
@@ -116,7 +116,10 @@ function group(readings: DatedReading[], chosenId: string | undefined, { now, ti
   // Exact times first, so a bare date joins the time it matches rather than
   // gluing two different times on the same day into one "agreement".
   for (const reading of [...readings].sort(byPrecision(timeZone, chosenId))) {
-    const home = groups.find((members) => sameDeadline(members[0]!, reading, timeZone));
+    // A time joins only if it fits everyone there: one that names no zone may be
+    // either of two that do, which does not make those two the same.
+    const home = groups.find((members) => (reading.due.timeAssumed ? members.slice(0, 1) : members)
+      .every((member) => sameDeadline(member, reading, timeZone)));
     if (home) home.push(reading);
     else groups.push([reading]);
   }
@@ -165,7 +168,7 @@ function findMove(members: DatedReading[], all: DatedReading[], options: Verdict
     const from = all
       .filter((entry) => entry.supersededBy === to.id && entry.standing === 'observed' && !entry.tentative)
       .sort((a, b) => b.lastObservedAt.localeCompare(a.lastObservedAt))[0];
-    if (!from || agree(from.due, to.due, options.timeZone)) continue;
+    if (!from || restates(from.due, to.due, options.timeZone)) continue;
     if (latest && latest.noticedAt >= to.firstObservedAt) continue;
     latest = {
       from,
@@ -253,10 +256,11 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
     live = live.filter((entry) => {
       if (entry.id === chosen.id || sameDeadline(entry, chosen, timeZone)) return true;
       // Overruled if it was on screen when the student decided, or if it is an
-      // LMS field repeating an LMS date they had already overruled.
+      // LMS field repeating an LMS date they had already overruled. One that
+      // could be that date in another zone is a new date until proven otherwise.
       const overruled =
         decision.basis.includes(entry.id) ||
-        (isStructured(entry.source) && considered.some((known) => isStructured(known.source) && agree(known.due, entry.due, timeZone)));
+        (isStructured(entry.source) && considered.some((known) => isStructured(known.source) && restates(known.due, entry.due, timeZone)));
       if (overruled) setAside.push({ reading: entry, reason: 'overruled' });
       return !overruled;
     });

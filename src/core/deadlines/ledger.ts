@@ -7,7 +7,7 @@ import {
   type DueDate,
   type Provenance,
 } from '../domain';
-import { isDated, relate } from './compare';
+import { isDated, restates } from './compare';
 import { usableZone } from './civil';
 
 /**
@@ -120,7 +120,7 @@ function refresh(entry: DeadlineReading, next: NewReading): DeadlineReading {
 function sameDate(a: DueDate, b: DueDate): boolean {
   if (!isDated(a) || !isDated(b)) return false;
   const zone = usableZone(a.timeZone ?? b.timeZone, 'UTC');
-  return ['same', 'same-day', 'midnight'].includes(relate(a, b, zone));
+  return restates(a, b, zone);
 }
 
 /** Drops the oldest closed readings once the ledger is full, never live evidence. */

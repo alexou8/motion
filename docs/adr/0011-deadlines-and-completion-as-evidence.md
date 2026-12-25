@@ -32,6 +32,12 @@ set one field. That answer survives rescans, and a new date from the course
 after it is raised again instead of being hidden. The student's own date is never
 explained away as a time zone mix-up. Undoing the only date leaves none.
 
+Two times a few hours apart count as one deadline only when exactly one of them
+names a zone. That is a guess about a pair, so it is not carried further: it does
+not join two stated times that differ, and does not make a new LMS date a repeat
+of one the student replaced. When two dates were read off different clocks, the
+gap is given as elapsed time instead of calendar days.
+
 **Text.** Dates in a syllabus, announcement or instructions are applied only
 when a sentence has one date, wording that says it is a deadline, and one task
 named by its whole title or by a link. Anything weaker is offered as a suggestion and never applied.
