@@ -57,6 +57,11 @@ jobs:
       - name: Install test browser
         run: npx playwright install --with-deps chromium
 
+      - name: Build the public site and test its demo
+        run: |
+          npm run build:site
+          npm run test:site
+
       - name: Verify extension, agent and launcher in Chromium
         run: |
           npm run test:extension
