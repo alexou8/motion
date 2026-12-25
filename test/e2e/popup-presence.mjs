@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const dist = resolve('dist');
 const fixture = readFileSync(resolve('src/test/fixtures/d2l/assignment.html'), 'utf8');
@@ -25,6 +26,7 @@ try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   const page = await context.newPage();
   await context.route(`${origin}/**`, (route) => route.fulfill({ status: 200, contentType: 'text/html', body: fixture }));
   await page.goto(`${origin}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101`);

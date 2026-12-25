@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const distPath = resolve(here, '../../dist');
@@ -101,6 +102,7 @@ try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   check('service worker registers from the unpacked build', Boolean(extensionId), `extension id ${extensionId}`);
 
   const workerErrors = [];

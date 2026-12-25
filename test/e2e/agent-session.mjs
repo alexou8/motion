@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 import { observePresence } from './presence-browser-observer.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -218,6 +219,7 @@ async function seedWorkflow({ id, sessionId, action, title, input }) {
 try {
   const worker = await waitForWorker();
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   check('extension installs in Chromium', Boolean(extensionId), `extension id ${extensionId}`);
 
   panel = await context.newPage();

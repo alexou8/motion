@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const dist = join(resolve(import.meta.dirname, '../..'), 'dist');
 const ASSIGNMENT = 'https://mylearningspace.wlu.ca/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101';
@@ -47,6 +48,7 @@ try {
       : route.abort());
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker');
+  await firstRunSettings(context);
   const panel = await context.newPage();
   const errors = [];
   panel.on('pageerror', (error) => errors.push(error.message));

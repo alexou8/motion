@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const dist = join(root, 'dist');
@@ -69,6 +70,7 @@ try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker');
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   const panel = await context.newPage();
   async function setTheme(colorScheme) {
     await panel.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -228,6 +230,8 @@ try {
   await panel.setViewportSize({ width: 400, height: 1050 });
   await panel.reload();
   const skip = panel.getByRole('link', { name: 'Skip to content' });
+  // The panel renders after its page has loaded; Tab before that lands on nothing.
+  await skip.waitFor({ state: 'attached' });
   await panel.keyboard.press('Tab');
   check(
     'skip link is the first keyboard stop',
