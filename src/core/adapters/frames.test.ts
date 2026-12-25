@@ -38,6 +38,14 @@ describe('frames whose content came with the page', () => {
     expect(restricted(outer)).toBe(true);
   });
 
+  it('reads a sandboxed inline frame from its markup, which is all there is to read', () => {
+    const outer = page();
+    embed(outer, null, { sandbox: '', srcdoc: '<p>Welcome to the course.</p>' });
+    expect(restricted(outer)).toBe(false);
+    embed(outer, null, { sandbox: '', srcdoc: attempt });
+    expect(restricted(outer)).toBe(true);
+  });
+
   it('still judges a frame by the address it was sent to', () => {
     const outer = page();
     embed(outer, page('', 'about:blank'), { src: ATTEMPT });

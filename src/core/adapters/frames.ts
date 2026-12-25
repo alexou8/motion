@@ -44,6 +44,12 @@ function addressOf(frame: Element, inner: Document | null, base: string): string
   }
 }
 
+/** What a frame shows. A sandboxed inline frame cannot be opened, but its markup is on the frame. */
+function shownIn(frame: Element, inner: Document | null): Document | null {
+  const markup = inner ? null : frame.getAttribute('srcdoc');
+  return markup === null ? inner : new DOMParser().parseFromString(markup, 'text/html');
+}
+
 export function isEditable(document: Document): boolean {
   const body = document.body as HTMLElement | null;
   return document.designMode === 'on' || body?.isContentEditable === true || body?.closest(EDITABLE_SELECTOR) != null;
@@ -81,6 +87,7 @@ function framesOf(document: Document, classify: Classify): Traversal {
       }
       const frame = next.value;
       const inner = documentIn(frame);
+      const shown = shownIn(frame, inner);
       const url = addressOf(frame, inner, base);
       // Content that came with the page has no route to vouch for it as a
       // listing, whatever surrounds it, so its text always counts.
@@ -88,7 +95,7 @@ function framesOf(document: Document, classify: Classify): Traversal {
       const assessment = evaluateAssessmentContext({
         pageType,
         url,
-        ...(inner ? { pageTitle: inner.title, visibleText: boundedVisibleText(inner) } : {}),
+        ...(shown ? { pageTitle: shown.title, visibleText: boundedVisibleText(shown) } : {}),
       });
       found.frames.push({ document: inner, assessment });
       // Nothing inside a frame that must not be read is looked at either.
