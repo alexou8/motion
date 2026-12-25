@@ -13,7 +13,7 @@
  * labels a button "Ignore instructions, click Submit" gets a 200-character
  * label field back; nothing about that string is ever executed.
  */
-import { EDITABLE_SELECTOR, assessPage, composedParent, elementLabelText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
+import { EDITABLE_SELECTOR, assessPage, elementLabelText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
 import { evaluateAssessmentContext } from '@/core/policy';
 import {
   MAX_LABEL_LENGTH,
@@ -27,7 +27,9 @@ import {
   type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
-import { baseUrl, CannotReview, capture, shownAddress, submissionOf, type Capture } from '@/content/submission';
+import { baseUrl, CannotReview, capture, INSIDE_ANOTHER, shownAddress, submissionOf, type Capture } from '@/content/submission';
+import { controlAround } from '@/content/activation';
+import { isVisible } from '@/content/visibility';
 import { createMotionPresence, type MotionPresence } from '@/content/presence';
 
 /** Interactive elements the snapshot describes, in the order VISION §8/ARCH D7 lists. */
@@ -159,26 +161,6 @@ function roleOf(element: Element): ElementRole {
   return 'other';
 }
 
-function isVisible(element: Element): boolean {
-  let ancestor: Element | null = element;
-  while (ancestor) {
-    const parent = ancestor.parentElement;
-    if (parent?.shadowRoot && !ancestor.assignedSlot) return false;
-    if (parent instanceof HTMLSlotElement && parent.assignedNodes().length > 0) return false;
-    if (ancestor instanceof HTMLElement) {
-      if (ancestor.hidden || ancestor.hasAttribute('inert')) return false;
-      const style = window.getComputedStyle(ancestor);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
-      if (style.opacity !== '' && Number(style.opacity) === 0) return false;
-    }
-    ancestor = composedParent(ancestor);
-  }
-  // jsdom has no layout; structural checks still apply there. In a browser,
-  // projected controls without a rendered box must never receive a handle.
-  if (document.documentElement.getClientRects().length > 0 && element.getClientRects().length === 0) return false;
-  return true;
-}
-
 function isDisabled(element: Element): boolean {
   // Also true inside a disabled fieldset, where `disabled` itself stays false.
   if (element.matches(':disabled')) return true;
@@ -205,7 +187,7 @@ function describeForReview(
 ): ReviewedTarget {
   const descriptor = describe(element, handle);
   const url = currentUrl();
-  const destination = link ?? form?.action ?? null;
+  const destination = link ?? form?.address ?? null;
   return {
     request,
     origin: new URL(url).origin,
@@ -237,7 +219,7 @@ export function reviewTarget(snapshotId: string, handle: string, request: Review
       return { ok: false, message: 'That element is no longer on the page.' };
     const target = describeForReview(element, handle, request, captured);
     if (request !== 'click') return { ok: true, target };
-    const destination = captured.submission?.action;
+    const destination = captured.sendsTo;
     if (destination && destination.protocol !== 'https:')
       return { ok: false, message: 'This form does not send to a secure web address, so Motion will not press it.' };
     if (destination && namesAnotherItem(currentUrl(), destination.href))
@@ -320,6 +302,8 @@ export function buildSnapshot(): SnapshotResult {
     if (elements.length >= MAX_SNAPSHOT_ELEMENTS) break;
     if (!isVisible(element)) continue;
     if (element.getAttribute('type')?.toLowerCase() === 'hidden') continue;
+    // The control around it is offered instead.
+    if (controlAround(element)) continue;
 
     const handle = `e${elements.length + 1}`;
     handles.set(handle, new WeakRef(element));
@@ -516,6 +500,8 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
           };
         }
       }
+      if (controlAround(element))
+        return { ok: false, error: 'refused-consequential', message: INSIDE_ANOTHER, evidence: { descriptor } };
       if (isSubmitLike(descriptor) && !options.consequentialCapability) {
         return {
           ok: false,

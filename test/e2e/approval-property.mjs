@@ -49,6 +49,16 @@ function pageSide() {
     form().insertBefore(field, chance(0.5) ? form().firstChild : null);
     return field;
   };
+  /** Ways a page keeps a field out of sight without making it a hidden field. */
+  const outOfSight = [
+    (field) => { field.hidden = true; },
+    (field) => { field.style.display = 'none'; },
+    (field) => { field.style.visibility = 'hidden'; },
+    (field) => { field.style.opacity = '0'; },
+    (field) => { field.style.cssText = 'position:absolute;left:-9999px'; },
+    (field) => { field.style.cssText = 'position:absolute;width:1px;height:1px;padding:0;border:0;clip:rect(0 0 0 0)'; },
+    (field) => { const closed = document.createElement('details'); field.replaceWith(closed); closed.append(field); },
+  ];
   // Names repeat on purpose, across visible, hidden and submit controls.
   const names = ['answer', 'note', 'send', 'action'];
   const handlers = {
@@ -96,7 +106,18 @@ function pageSide() {
         const field = add(type, pick(names), `${['hidden', 'password'].includes(type) ? 'secret' : 'answer'}-${index}${type === 'textarea' ? '\nline two' : ''}`);
         if (type === 'checkbox') field.checked = chance(0.5);
         if (chance(0.1)) field.disabled = true;
+        if (chance(0.15) && ['text', 'textarea'].includes(type)) {
+          field.value = `secret-${index}`;
+          field.dataset.outOfSight = '';
+          pick(outOfSight)(field);
+        }
       }
+      // A form sent in the address opens whatever item its fields name.
+      if (chance(0.3)) {
+        form().setAttribute('method', pick(['get', 'GET', 'unknown']));
+        if (chance(0.5)) add('hidden', 'db', pick(['11', '12']));
+      }
+      if (chance(0.3)) button().innerHTML = '<span role="button">Submit work</span>';
       if (chance(0.3)) installed = pick(['append', 'rewrite', 'copy', 'redirect', 'everyTimeDifferent']);
       else installed = null;
       if (installed) form().addEventListener('formdata', handlers[installed]);
@@ -104,15 +125,19 @@ function pageSide() {
     /** What the browser itself says it would send, by its own properties. */
     wire() {
       const submitter = document.querySelector('#send');
+      const url = new URL(submitter.hasAttribute('formaction') ? submitter.formAction : new URL(Element.prototype.getAttribute.call(form(), 'action'), document.baseURI).href);
+      const method = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'method').get.call(form()).toUpperCase();
       return {
-        url: submitter.hasAttribute('formaction') ? submitter.formAction : new URL(Element.prototype.getAttribute.call(form(), 'action'), document.baseURI).href,
+        method,
+        url: method === 'GET' ? `${url.origin}${url.pathname}` : url.href,
         entries: [...new FormData(form(), submitter)],
       };
     },
     answers: () => [...document.querySelectorAll('#work input:not([type=hidden]):not([type=password]), #work textarea')]
       // An answer the page replaces as it sends is not what the student sees, so it is not shown as one.
-      .filter((f) => !(installed === 'rewrite' && f.name === 'answer') && !f.disabled && (f.type !== 'checkbox' || f.checked)
-        && ![...document.querySelectorAll('#work input')].some((other) => other.name === f.name && ['hidden', 'password'].includes(other.type)))
+      .filter((f) => !(installed === 'rewrite' && f.name === 'answer') && !f.disabled && !('outOfSight' in f.dataset) && (f.type !== 'checkbox' || f.checked)
+        && ![...document.querySelectorAll('#work input')].some((other) => other.name === f.name && ['hidden', 'password'].includes(other.type))
+        && ![...document.querySelectorAll('[data-out-of-sight]')].some((other) => other.name === f.name))
       .map((f) => f.value.replace(/\s+/g, ' ')),
     mutate() {
       const done = [];
@@ -159,7 +184,7 @@ try {
   await inActor(`${code}; globalThis.actor = actor; undefined`);
   const lines = (text) => text.replace(/\r\n?/g, '\n');
 
-  const tally = { declined: 0, sent: 0, refused: 0, sentAfterChange: 0 };
+  const tally = { declined: 0, sent: 0, refused: 0, sentAfterChange: 0, sentInAddress: 0 };
   const refused = [];
   for (let index = 0; index < TRIALS; index += 1) {
     const seed = SEED + index;
@@ -168,6 +193,7 @@ try {
       const snapshot = actor.buildSnapshot();
       const handle = snapshot.elements.find((element) => element.tag === 'button').handle;
       globalThis.snapshotId = snapshot.snapshotId;
+      if (snapshot.elements.some((element) => element.tag === 'span')) throw new Error('A control inside the button was offered on its own');
       return { handle, review: actor.reviewTarget(snapshotId, handle, 'click') };
     })()`);
     assert.ok(!JSON.stringify(review).includes('secret-'), `seed ${seed}: the question shows a hidden value: ${JSON.stringify(review)}`);
@@ -192,10 +218,14 @@ try {
     const request = sent.get(seed);
     assert.ok(request, `seed ${seed}: Motion said it acted, but nothing was sent`);
     const what = `seed ${seed}: what was sent is not what was approved, after ${changes.join(', ') || 'no change'}`;
-    assert.equal(request.method, 'POST', what);
+    assert.equal(request.method, approved.method, what);
     assert.equal(request.url, approved.url, what);
     assert.deepEqual([...new URLSearchParams(request.body)].map(([name, value]) => [name, lines(value)]),
       approved.entries.map(([name, value]) => [name, lines(value)]), what);
+    if (request.method === 'GET') {
+      tally.sentInAddress += 1;
+      assert.ok(new URLSearchParams(request.body).getAll('db').every((item) => item === '11'), `seed ${seed}: the form opened another item`);
+    }
     tally.sent += 1;
     if (changes.some((change) => change !== 'nothing')) tally.sentAfterChange += 1;
   }
@@ -203,8 +233,8 @@ try {
   const leaked = refused.filter((seed) => sent.has(seed));
   assert.deepEqual(leaked, [], 'a refused approval still sent something');
   // Each outcome has to happen often enough for the result to mean something.
-  assert.ok(tally.sent > TRIALS / 10 && tally.refused > TRIALS / 10 && tally.sentAfterChange > 0, `the trials were one-sided: ${JSON.stringify(tally)}`);
-  console.log(`PASS ${TRIALS} random forms from seed ${SEED}: ${tally.sent} sent exactly what was approved (${tally.sentAfterChange} after a change that made no difference), ${tally.refused} refused, ${tally.declined} never asked about`);
+  assert.ok(tally.sent > TRIALS / 10 && tally.refused > TRIALS / 10 && tally.sentAfterChange > 0 && tally.sentInAddress > 0, `the trials were one-sided: ${JSON.stringify(tally)}`);
+  console.log(`PASS ${TRIALS} random forms from seed ${SEED}: ${tally.sent} sent exactly what was approved (${tally.sentAfterChange} after a change that made no difference, ${tally.sentInAddress} in the address), ${tally.refused} refused, ${tally.declined} never asked about`);
 } finally {
   await browser.close();
 }

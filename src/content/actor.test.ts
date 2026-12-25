@@ -685,6 +685,104 @@ describe('content actor', () => {
       await expect(approvedClick(PAGE.replace('?db=1"', '?ou=363&db=12"'))).rejects.toThrow(/different item/);
     });
 
+    describe('a control inside another control', () => {
+      const wrapped = PAGE.replace('Submit Assignment</button>', '<span role="button" id="inner">Submit Assignment</span></button>')
+        .replace('name="send"', 'name="send" value="final" formaction="/d2l/lms/dropbox/user/final.d2l?db=1"');
+
+      it('is not offered, and the control around it is reviewed with its own destination and value', async () => {
+        const { reviewed, snapshot, handle, actor } = await approvedClick(wrapped);
+        expect(snapshot.elements.map(({ tag }) => tag)).toEqual(['textarea', 'button', 'a']);
+        expect(reviewed.destination).toBe('https://school.brightspace.com/d2l/lms/dropbox/user/final.d2l?db=1');
+        expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click'))
+          .toMatchObject({ sends: expect.arrayContaining([{ name: 'send', kind: 'button', value: 'final', length: 5 }]) });
+      });
+
+      it.each<[string, () => Element]>([
+        ['a submit button', () => Object.assign(document.createElement('button'), { type: 'submit' })],
+        ['a link', () => Object.assign(document.createElement('a'), { href: '/d2l/logout' })],
+        ['the label of a submit button', () => {
+          button().id = 'send';
+          return Object.assign(document.createElement('label'), { htmlFor: 'send' });
+        }],
+        ['a component that draws a button around it', () => {
+          const host = document.createElement('div');
+          host.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>';
+          return host;
+        }],
+      ])('is neither asked about nor pressed once it is inside %s', async (_what, around) => {
+        document.body.innerHTML = PAGE.replace('<textarea', '<span role="button" id="inner">Continue</span><textarea');
+        const submitted = vi.fn((event: Event) => event.preventDefault());
+        document.addEventListener('submit', submitted);
+        const { act, buildSnapshot, reviewTarget } = await loadActor();
+        const { snapshotId, elements } = buildSnapshot();
+        const { handle } = elements.find(({ tag }) => tag === 'span')!;
+        const inner = document.getElementById('inner')!;
+        const pressed = vi.fn((event: Event) => event.preventDefault());
+        inner.addEventListener('click', pressed);
+        const outer = around();
+        inner.replaceWith(outer);
+        outer.append(inner);
+        expect(reviewTarget(snapshotId, handle, 'click')).toMatchObject({ ok: false, message: expect.stringMatching(/inside another/) });
+        expect(act({ type: 'click', snapshotId, handle })).toMatchObject({ ok: false, error: 'refused-consequential' });
+        expect(pressed).not.toHaveBeenCalled();
+        expect(submitted).not.toHaveBeenCalled();
+        document.removeEventListener('submit', submitted);
+      });
+
+      it('leaves a box inside its own label alone', async () => {
+        document.body.innerHTML = '<label>Agree <input type="checkbox" name="agree"></label>';
+        const { act, buildSnapshot } = await loadActor();
+        const { snapshotId, elements } = buildSnapshot();
+        expect(act({ type: 'click', snapshotId, handle: elements[0]!.handle }).ok).toBe(true);
+        expect(document.querySelector('input')!.checked).toBe(true);
+      });
+    });
+
+    describe('a form sent in the address', () => {
+      const ASSIGNMENT = 'https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=363&db=11';
+      const search = (fields: string, method = 'method="get"') => `<form ${method} action="${new URL(ASSIGNMENT).pathname}?ou=363&db=11">${fields}
+        <button type="submit">Open</button></form>`;
+      beforeEach(() => { vi.stubGlobal('location', new URL(ASSIGNMENT)); });
+
+      it.each([
+        ['a hidden field', '<input type="hidden" name="db" value="12">', 'method="get"'],
+        ['a field the page\u2019s own item shares a name with', '<input type="hidden" name="db" value="11"><input type="hidden" name="db" value="12">', 'method="get"'],
+        ['a form that names no method', '<input type="hidden" name="db" value="12">', ''],
+        ['a method no browser knows', '<input type="hidden" name="db" value="12">', 'method="send"'],
+      ])('is refused when %s opens another item', async (_what, fields, method) => {
+        await expect(approvedClick(search(fields, method))).rejects.toThrow(/different item/);
+      });
+
+      it('is refused when it runs a script instead', async () => {
+        await expect(approvedClick(search('').replace(/action="[^"]*"/, 'action="javascript:void 0"'))).rejects.toThrow(/secure web address/);
+      });
+
+      it('names the address without the query the browser throws away, and never a hidden value', async () => {
+        const { reviewed, actor, snapshot, handle } = await approvedClick(search('<input type="hidden" name="db" value="11"><input type="hidden" name="page" value="hidden-secret">'));
+        expect(reviewed.destination).toBe('https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l');
+        const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+        expect(review).toMatchObject({ ok: true, sends: [{ name: 'db', kind: 'hidden' }, { name: 'page', kind: 'hidden' }] });
+        expect(JSON.stringify(review)).not.toContain('secret');
+      });
+    });
+
+    it.each([
+      ['a hidden container', '<div hidden>FIELD</div>'],
+      ['a container that is not displayed', '<div style="display: none">FIELD</div>'],
+      ['an invisible container', '<div style="visibility: hidden">FIELD</div>'],
+      ['a see-through container', '<div style="opacity: 0">FIELD</div>'],
+    ])('names what %s holds without showing it', async (_what, container) => {
+      const fields = '<input name="session" value="hidden-secret"><textarea name="state">hidden-secret</textarea>'
+        + '<select name="pick"><option selected>hidden-secret</option></select><div contenteditable="true" aria-label="Old draft">hidden-secret</div>';
+      const { actor, snapshot, handle } = await approvedClick(PAGE.replace('<textarea', `${container.replace('FIELD', fields)}<textarea`));
+      const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+      expect(JSON.stringify(review)).not.toContain('hidden-secret');
+      expect(review).toMatchObject({ ok: true, sends: expect.arrayContaining([
+        ...['session', 'state', 'pick', 'Old draft'].map((name) => ({ name, kind: 'hidden', value: '' })),
+        { name: 'comments', kind: 'text', value: 'First draft', length: 11 },
+      ]) });
+    });
+
     it('does not press a button inside a group that is switched off', async () => {
       const { click } = await approvedClick(`<fieldset disabled>${PAGE}</fieldset>`);
       expect(click()).toMatchObject({ ok: false, error: 'disabled' });

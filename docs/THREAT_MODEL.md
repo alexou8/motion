@@ -223,12 +223,21 @@ check comes after it. A difference voids the approval and asks again.
 The dialog shows the destination and contents read at that moment, never the
 older plan. It lists every answer the student can see, however many, warns when
 the list is long, and counts what the page keeps hidden. A form with more than
-200 answers is refused. A value is shown only when a visible control of that
-name holds it and no hidden or password field shares the name.
+200 answers is refused. A value is shown only when a control on show holds it
+and no hidden, password or out-of-sight field shares the name. Out of sight
+covers hidden and see-through ancestors, closed details, and fields shrunk to a
+point or pushed off the page (`src/content/visibility.ts`), not a field covered
+by something drawn over it. An attached file's name is always shown.
+
+A click travels up, so an element inside a button or link, or inside the label
+of a button, is not offered and not pressed: the control around it is
+(`src/content/activation.ts`). A closed shadow root around it cannot be seen.
 
 A form that sends to a non-HTTPS address, or to a different item than its page,
 is refused. "Different item" comes from the adapter's identifiers, in the path as
-well as the query (`src/core/adapters/d2lIdentifiers.ts`). — *Mitigated
+well as the query (`src/core/adapters/d2lIdentifiers.ts`). A form sent in the
+address (`GET`) is judged by the query its fields make, which replaces the one it
+names; the dialog shows that address without its query and lists the fields. — *Mitigated
 (`src/content/actor.test.ts`, `npm run test:agent`; `npm run test:approvals`
 changes random forms in Chromium and compares what is sent with what was
 approved)*

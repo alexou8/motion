@@ -18,6 +18,8 @@
 import { EDITABLE_SELECTOR, elementLabelText, isEditable, openShadowMatches } from '@/core/adapters';
 import { MAX_SENT_ENTRIES, MAX_SENT_HIDDEN, MAX_SENT_PREVIEW, type SentEntry } from '@/core/actor/contracts';
 import { contentDigest } from '@/core/policy';
+import { controlAround } from '@/content/activation';
+import { isOnShow } from '@/content/visibility';
 
 type ReviewedRequest = 'click' | 'fill' | 'select' | 'toggle';
 
@@ -63,10 +65,19 @@ export interface Submission {
   form: HTMLFormElement;
   submitter: Submitter | null;
   method: string;
-  /** Null when the address cannot be parsed. */
+  /** What the form names. Null when the address cannot be parsed. */
   action: URL | null;
+  /** `action` as far as it is used: a form sent in the address replaces its query. */
+  address: URL | null;
   target: string;
   encoding: string;
+}
+
+function withoutQuery(address: URL): URL {
+  const url = new URL(address);
+  url.search = '';
+  url.hash = '';
+  return url;
 }
 
 /** Where the form sends, honouring everything the pressed button overrides. */
@@ -84,11 +95,15 @@ export function submissionOf(element: Element): Submission | null {
   } catch {
     // Left null: an address the browser cannot parse goes nowhere.
   }
+  const stated = effective('method')?.toLowerCase() ?? '';
+  // Anything else, the browser sends in the address.
+  const method = ['post', 'dialog'].includes(stated) ? stated : 'get';
   return {
     form,
     submitter,
-    method: (effective('method') ?? 'get').toLowerCase(),
+    method,
     action,
+    address: action && method === 'get' ? withoutQuery(action) : action,
     target: effective('target') ?? Document.prototype.querySelector.call(document, 'base[target]')?.getAttribute('target') ?? '',
     encoding: `${effective('enctype') ?? ''};${attribute(form, 'accept-charset') ?? ''}`,
   };
@@ -96,6 +111,14 @@ export function submissionOf(element: Element): Submission | null {
 
 function entriesOf({ form, submitter }: Submission): [string, FormDataEntryValue][] {
   return [...(submitter ? new FormData(form, submitter) : new FormData(form)).entries()];
+}
+
+/** Where the browser goes with these entries. In a form sent in the address, they are the address. */
+function destinationOf({ method, action, address }: Submission, entries: [string, FormDataEntryValue][]): URL | null {
+  if (method !== 'get' || !address) return action;
+  const url = new URL(address);
+  url.search = new URLSearchParams(entries.map(([name, value]) => [name, value instanceof File ? value.name : value])).toString();
+  return url;
 }
 
 const fileText = (file: File): string => `${file.name}:${file.type}:${file.size}:${file.lastModified}`;
@@ -132,10 +155,14 @@ function fieldsAround(form: HTMLFormElement | null): Set<Element> {
 /** Why a control cannot be put to the student. The message is theirs to read. */
 export class CannotReview extends Error {}
 
+export const INSIDE_ANOTHER = 'This is inside another button or link, which Motion would press as well, so Motion will not press it.';
+
 /** The one reading of a control that both the question and the act rely on. */
 export interface Capture {
   submission: Submission | null;
   link: URL | null;
+  /** Where the form goes with what it holds now. */
+  sendsTo: URL | null;
   /** A digest of everything the action would send, or of the value it would replace. */
   contents: string;
   /** Every entry the student can see on the page, and some of those they cannot. */
@@ -162,7 +189,7 @@ const digest = (value: unknown): string => contentDigest(`${PAGE_KEY}${JSON.stri
 /** Reads what an action would send or replace. Throws `CannotReview` when no single answer exists. */
 export function capture(element: Element, request: ReviewedRequest, linkOf: (element: Element) => URL | null): Capture {
   const before = settingsOf(element, linkOf);
-  if (request !== 'click') return { ...before, contents: digest(fieldState(element)), sends: [], sendsMore: 0 };
+  if (request !== 'click') return { ...before, sendsTo: null, contents: digest(fieldState(element)), sends: [], sendsMore: 0 };
   const sent = (list: [string, FormDataEntryValue][]) => list.map(([name, value]) => [name, value instanceof File ? fileText(value) : value]);
   let entries: [string, FormDataEntryValue][] = [];
   let steady = true;
@@ -181,10 +208,12 @@ export function capture(element: Element, request: ReviewedRequest, linkOf: (ele
   if (!steady || after.stated !== before.stated || after.submission?.form !== before.submission?.form
     || after.submission?.submitter !== before.submission?.submitter)
     throw new CannotReview('This control changed while Motion was reading what it would send, so Motion will not press it.');
+  if (controlAround(element)) throw new CannotReview(INSIDE_ANOTHER);
   const { submission, link } = after;
   return {
     submission,
     link,
+    sendsTo: submission && destinationOf(submission, entries),
     contents: digest([
       after.stated,
       sent(entries),
@@ -221,6 +250,7 @@ const lines = (text: string): string => text.replace(/\r\n?/g, '\n');
 
 /** What the student can see a control holding, or null when that must not be shown. */
 function visibleValues(control: Element): string[] | null {
+  if (!isOnShow(control)) return null;
   if (control instanceof HTMLInputElement) {
     const secret = ['hidden', 'password'].includes(control.type)
       || /password|one-time-code/i.test(attribute(control, 'autocomplete') ?? '');
@@ -265,11 +295,11 @@ function editorsIn(form: HTMLFormElement | null): SentEntry[] {
     const name = attribute(editor, 'aria-label') ?? attribute(editor, 'title') ?? attribute(editor, 'name') ?? '';
     if (!(editor instanceof HTMLIFrameElement)) {
       const text = elementLabelText(editor, 20_000);
-      if (text) found.push(preview(name, 'editor', text));
+      if (text) found.push(isOnShow(editor) ? preview(name, 'editor', text) : preview(name, 'hidden'));
       continue;
     }
     const body = editorBody(editor);
-    if (body?.textContent?.trim()) found.push(preview(name, 'editor', body.textContent));
+    if (body?.textContent?.trim()) found.push(isOnShow(editor) ? preview(name, 'editor', body.textContent) : preview(name, 'hidden'));
     else if (form && !frameIsReadable(editor)) found.push(preview(name, 'unreadable'));
   }
   return found;
