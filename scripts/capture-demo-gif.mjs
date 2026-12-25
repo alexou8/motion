@@ -14,7 +14,7 @@ import { serveSite } from '../test/e2e/siteServer.mjs';
 
 const OUTPUT = 'docs/demo.gif';
 const MAX_BYTES = 4 * 1024 * 1024;
-const site = await serveSite(3303);
+const site = await serveSite(3313);
 const frames = await mkdtemp(join(tmpdir(), 'motion-demo-gif-'));
 const browser = await chromium.launch();
 const shots = [];
@@ -76,16 +76,16 @@ try {
     await page.waitForTimeout(400);
   };
 
-  await caption('Motion reads the course page you are on');
-  await click(panel.getByRole('button', { name: 'Read this page' }), 1.2);
-  const receipt = panel.locator('summary', { hasText: 'How Motion read this date' }).first();
-  await receipt.waitFor();
-  await caption('Every deadline keeps the words it came from');
-  await click(receipt, 1.3);
-  await shoot(2.2);
+  await caption('Your syllabus and Brightspace disagree');
+  await guide(0);
+  await shoot(3.2);
+
+  await caption('A deadline moved: the old date stays beside the new one');
+  await guide(1);
+  await shoot(3.2);
 
   await caption('Instructions become a checklist');
-  await guide(1);
+  await guide(3);
   const item = panel.locator('a[href*=":~:text="]', { hasText: 'Find in' }).nth(3);
   await click(item, 1.3);
   await page.waitForTimeout(500);
@@ -93,7 +93,7 @@ try {
   await shoot(2.3);
 
   await caption('Submitting stops for your approval, every time');
-  await guide(2);
+  await guide(4);
   await shoot(3.7);
 
   await writeFile(
