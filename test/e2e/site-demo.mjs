@@ -17,9 +17,16 @@ const check = (label, condition) => {
   console.log(`PASS ${label}`);
 };
 
-async function open(options) {
-  // The demo's dates depend on the visitor's clock, so the checks fix one.
+/**
+ * The demo dates its course from the visitor's clock, so the checks fix one:
+ * the time zone and the day, which decides whether the zone is on summer time.
+ */
+const WINTER = '2027-01-12T15:00:00Z';
+const SUMMER = '2027-06-15T15:00:00Z';
+
+async function open({ now = WINTER, ...options }) {
   const context = await browser.newContext({ timezoneId: 'America/Toronto', ...options });
+  await context.clock.setSystemTime(now);
   const page = await context.newPage();
   const problems = [];
   const requests = [];
@@ -210,6 +217,14 @@ try {
     check('390px still has no sideways scroll', (await overflow()) <= 0);
     check('the panel is usable at 390px', await panel.getByText('Motion is standing back').isVisible());
     assert.deepEqual(problems, []);
+    await context.close();
+  }
+
+  {
+    // The syllabus names no zone and the list says UTC, so summer time moves them an hour further apart.
+    const { context, panel, run } = await open({ now: SUMMER, viewport: { width: 1440, height: 1000 } });
+    await run(0);
+    check('the difference follows summer time', await panel.getByText('The syllabus and the assignment list disagree by 44 hours.').isVisible());
     await context.close();
   }
 
