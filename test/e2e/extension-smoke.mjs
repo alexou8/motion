@@ -504,12 +504,12 @@ try {
   await panel.emulateMedia({ colorScheme: 'light' });
   await panel.getByLabel('Filter by course').selectOption('d2l:101');
   check('course filter narrows the week view to the selected course',
-    await panel.getByText('2 deadlines across 1 course', { exact: true }).count() === 1 &&
+    await panel.getByText(/^2 deadlines in .+, /).count() === 1 &&
     await panel.getByRole('heading', { name: 'Chapter 1 Quiz', exact: true }).count() === 1 &&
     await panel.getByRole('heading', { name: 'Discussion 1', exact: true }).count() === 1);
   await panel.getByRole('button', { name: 'List', exact: true }).click();
   check('course filter also applies to List and retains distant deadlines',
-    await panel.getByText('2 deadlines across 1 course', { exact: true }).count() === 1 &&
+    await panel.getByText(/^2 deadlines in .+, /).count() === 1 &&
     await panel.getByRole('heading', { name: 'Discussion 1', exact: true }).count() === 1 &&
     /Later/.test(await panel.innerText('body')));
   if (process.env.MOTION_CAPTURE_STORE === '1') {
