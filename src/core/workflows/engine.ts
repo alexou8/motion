@@ -627,7 +627,7 @@ export class WorkflowEngine {
       status: approved ? 'approved' : 'denied',
       decidedAt: now.toISOString(),
       expiresAt:
-        approved && (approval.tier ?? tierOf(approval.action)) === 'fresh-confirmation'
+        approved && tierOf(approval.action) === 'fresh-confirmation'
           ? new Date(now.getTime() + FRESH_APPROVAL_TTL_MS).toISOString()
           : null,
     });

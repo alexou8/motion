@@ -1,221 +1,107 @@
-# Motion — From Coursework to Completion
+# Motion
 
-An asynchronous learning workspace for getting coursework done.
+**A Chrome side panel for Brightspace that shows where every deadline came from, and asks before it acts.**
 
-Motion is a Chrome extension that turns scattered LMS pages, deadlines, notes and
-assignments into one visible, student-controlled workflow. It reads the course
-pages you are already authorized to see, pulls out what is due and what is asked
-of you, keeps notes linked back to their source, and runs longer jobs in the
-background while showing you every step it takes.
+[![Build](https://github.com/alexou8/motion/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/alexou8/motion/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/alexou8/motion)](https://github.com/alexou8/motion/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Its purple-and-gold rising M joins an open-book fold with an upward arrow,
-moving from coursework toward completion. The same mark appears in the toolbar,
-side panel, settings page and browser tabs; the workflow track inside the panel carries the detailed state.
+### [Try the live demo](https://alexou8.github.io/motion/)
 
-> Motion can prepare coursework and perform supported consequential actions only
-> after a fresh, target-specific confirmation each time. It never acts inside a
-> graded, timed or proctored attempt. That boundary is enforced in code and
-> covered by tests, not just stated here.
+Nothing to install, and it takes under a minute. The extension's real code runs on a made-up course.
 
-## Status
+![The Motion demo on a synthetic course. A deadline opens to show the text it was read from, a checklist item highlights its sentence on the assignment page, and a submission stops at an approval dialog.](docs/demo.gif)
 
-Early. This repository is a work in progress toward the MVP described in
-[`docs/ROADMAP.md`](docs/ROADMAP.md). What is implemented, and what is only
-scaffolded, is tracked there honestly — nothing below claims a capability the
-tests do not cover.
+- **Every date has a receipt.** Motion keeps the page's own words, a confidence level and the time it read them. A date with no time zone is marked for review. [Parser](src/core/parse/dueDate.ts) · [tests](src/core/parse/dueDate.test.ts)
+- **Checklists are read, not generated.** Each item links to the sentence it came from. No model is involved. [Source](src/core/assist/requirements.ts)
+- **Submitting needs a fresh yes.** An approval is tied to one action on one target, expires in two minutes and works once. No setting turns this off. [Policy](src/core/policy/approval.ts) · [tests](src/core/policy/policy.test.ts)
+- **Motion stands back during quizzes.** Inside a graded, timed or proctored attempt, both the panel and the background worker refuse to act. [Rules](src/core/policy/assessment.ts)
 
-## Why it exists
+<!-- SLOT: "Your syllabus and calendar disagree". Add the deadline-conflict point here, linked to its source and tests, once the feature is on this branch. -->
 
-A student in three courses is working across an LMS, a slide deck, two readings,
-a discussion board and a calendar — in nine tabs, with notes in a different app.
-Generic task managers do not understand any of that structure. They can hold a
-to-do list, but they cannot tell you that the thing due Friday has a rubric you
-have not opened.
+## How it works
 
-Motion knows what an assignment page is.
+```mermaid
+flowchart LR
+  page[Course page] --> content[Content script<br/>reads the page, acts on request]
+  content --> worker[Service worker<br/>owns every decision]
+  worker --> db[(IndexedDB)]
+  worker <--> panel[React side panel]
+  worker -. optional .-> model[On-device model or<br/>your own API key]
+```
 
-## What it does
+1. A D2L adapter turns the open page into typed coursework. It is the only code that knows Brightspace's markup.
+2. The service worker stores the result with its source, then plans and runs any work you ask for.
+3. Each proposed step passes a policy check. Steps are automatic, configurable, confirmed every time, or forbidden.
+4. The panel shows the state and sends narrow commands. It holds no database handle.
 
-- **Reads the LMS you are on.** D2L Brightspace first, including
-  brightspace.com and desire2learn.com subdomains and Laurier's
-  mylearningspace.wlu.ca. Other institution domains are not supported yet.
-- **Keeps coursework in one view.** Browse saved assignments, quizzes,
-  discussions and lecture materials by course, type, status or title. Slides
-  and handouts without deadlines remain visible without invented due dates.
-  Read a content module or a supported topic to add its items.
-- **Searches inside lecture files.** Library indexes selectable PDF text and
-  PowerPoint (.pptx) slide text locally, with page/slide references. Choose a
-  file exposed by the current LMS topic or import a downloaded copy. It accepts
-  files up to 20 MB and reports partial or image-only content honestly; OCR
-  and legacy `.ppt` files are not supported. Indexing sends nothing to AI.
-- **Turns an assignment into a checklist.** Every item traces back to the
-  sentence in the instructions it came from. When nothing on the page is
-  actually stated as a requirement, Motion says so rather than inventing one.
-- **Drafts the work.** Outlines, first drafts, sections, discussion replies,
-  revisions — generated through the selected local provider or, when you
-  explicitly configure BYOK cloud mode, the provider you selected.
-  Anything the material could not support comes back marked
-  `[needs a source]` so you can see exactly what to check.
-- **Lets you choose the AI model.** Settings offers named OpenAI and Claude
-  models, including economical choices for routine coursework. Refresh models
-  checks the models available to your API account; explicit unavailable choices
-  are blocked rather than replaced. API keys last for the browser session by
-  default; explicit opt-in can remember them in an OS credential vault through
-  a separately installed companion.
-- **Checks your draft against the rubric** before you hand it in, and tells you
-  where it compared wording only rather than pretending to grade you.
-- **Extracts deadlines with their receipts.** Every due date keeps the raw text
-  it came from, the page it came from, when it was read, and how confident the
-  parser was. Anything ambiguous is shown as needing review rather than
-  presented as fact.
-- **Keeps notes attached to their source.** A note remembers the course, page
-  and URL it came from, and separates what you wrote from what was captured
-  from a page and what was generated.
-- **Runs work in the background.** Long jobs survive the browser suspending the
-  extension, and show completed, active, pending, blocked and failed steps.
-- **Asks before anything consequential.** Actions are classified by consequence.
-  Low-risk work happens; submission, posting, uploading, sending and other
-  consequential actions stop for a fresh, single-use confirmation bound to the
-  specific target and effect.
+There is no Motion server, account or telemetry. The cost is that nothing syncs: two laptops have two separate workspaces.
 
-## Design principles
+## Engineering decisions
 
-1. **Visible progress.** Every long-running job exposes its state and its
-   blockers. No spinner that means nothing.
-2. **Student control.** Consequential actions are reviewable and editable before
-   they happen.
-3. **Source provenance.** An extracted fact you cannot trace is a rumour.
-4. **Local-first privacy.** Motion has no Motion server or telemetry. Local
-   mode keeps model work on-device; BYOK cloud mode sends only the disclosed
-   step context to the selected provider. See [ADR 0005](docs/adr/0005-ai-provider-abstraction-and-byok.md).
-5. **Adapter isolation.** LMS quirks stay behind one boundary. See
-   [ADR 0003](docs/adr/0003-adapter-isolation.md).
-6. **Resumable reliability.** Designed for a service worker that dies mid-task.
-7. **Learning before automation.** Motion helps you understand and prepare; it
-   does not stand in for you.
-8. **Calm clarity.** A side panel beside a busy LMS should recede, not compete.
+- **Page text is never an instruction.** Course content reaches a model as fenced data, and the model can only propose steps from a fixed list. [Injection tests](src/core/agent/injection.test.ts) cover pages that try to give orders.
+- **The policy trusts the action, not the record.** Risk comes from one table of actions, so a stored approval that disagrees with it is refused. [ADR 0007](docs/adr/0007-agent-sessions-and-consequence-policy.md)
+- **The worker can die at any moment.** Chrome suspends extension workers, so progress is saved at each step and resumed. [Engine](src/core/workflows/engine.ts) · [tests](src/core/workflows/engine.test.ts)
+- **The core knows nothing about Chrome.** `src/core` has no `chrome.*` calls and no React, which is what lets the web demo run it. [Architecture](docs/ARCHITECTURE.md)
+- **AI is optional.** Deadlines, checklists, notes and file search work without it. Drafting uses Chrome's on-device model, or OpenAI or Anthropic with your own key. [ADR 0005](docs/adr/0005-ai-provider-abstraction-and-byok.md)
+- **The demo cannot ship by accident.** It is a separate build, and the [package gate](scripts/store-package.mjs) rejects any extension that contains it. [How the demo works](docs/site-hosting.md)
 
-## Getting started
+## Install
 
-Chrome Web Store submission materials are in [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md),
-with the exact upload package and checks in
-[submission verification](docs/verification/submission-readiness-2026-10-04.md).
-The [public privacy policy](https://alexou8.github.io/motion/privacy.html) is
-published; the extension has not been submitted or approved. Developer-dashboard
-fields and any requested authenticated reviewer access remain publisher steps.
+Motion is not in the Chrome Web Store. Install it from a GitHub release:
 
-Requires Node 22+.
+1. Download the extension ZIP from the [latest release](https://github.com/alexou8/motion/releases/latest) and unzip it.
+2. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the folder.
+3. Open a Brightspace course page and click the Motion icon.
+
+It needs Chrome 116 or newer and works on `brightspace.com`, `desire2learn.com` and `mylearningspace.wlu.ca`. [Installing Motion](docs/installing.md) covers development builds, updates, drafting requirements and remembering an API key.
+
+## Develop
+
+Node 22.13 or newer within 22, any 24, or 26 and newer.
 
 ```bash
 npm install
-npm test          # unit, adapter fixture, and policy tests
-npm run typecheck
-npm run build     # emits dist/
+npm run dev:site   # the demo at http://localhost:3300/motion/
+npm run build      # the extension, in dist/
+npm test           # unit, adapter fixture and policy tests
+npm run ci         # everything CI runs
 ```
 
-Working in VS Code? `code motion.code-workspace` opens the repository with its
-build, test, and Chrome-debugging configuration already set up —
-see [`docs/development/vscode.md`](docs/development/vscode.md).
+`npm run ci` also needs Python 3.10 or newer and `npx playwright install chromium`. On Windows, run it from Git Bash.
 
-### Install it in Chrome
+## Testing
 
-**From the Chrome Web Store (recommended):** install Motion from its store
-listing. Chrome keeps it updated automatically. After installing, open a
-Brightspace course page and click the Motion toolbar icon.
+| Layer | What it covers |
+| --- | --- |
+| Unit | Parsing, adapters on synthetic Brightspace fixtures, policy, storage, workflow recovery and the panel |
+| Extension in Chromium | The built extension against a fake LMS: sessions, approvals, coursework, documents and provider streaming |
+| Demo in Chromium | All four guided steps, on desktop and at 390px, with no outside requests |
+| Package | Permissions, hosts, licences, development files and demo code in the final ZIP |
+| Contrast | Every design token pair against WCAG 2.2 AA |
 
-**Developer builds.** To try unreleased changes, download the latest main build: [motion-extension-latest.zip](https://github.com/alexou8/motion/releases/download/main-build/motion-extension-latest.zip)
+The optional keychain companion has one check that CI cannot run. It is a [manual release gate](docs/releases.md#release-gate-for-the-keychain-companion).
 
-This development prerelease refreshes after a passing `main` build, including
-merged pull requests. All release paths use the same type, unit, lint, browser
-and package checks. Tagged versions remain separate permanent releases and
-include SHA-256 checksums. See [release instructions](docs/releases.md) for
-versioned downloads, integrity verification and recovery.
+## Status
 
-1. Download and unzip `motion-extension-latest.zip`.
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Choose **Load unpacked** and select the unzipped folder.
-4. Open [MyLearningSpace](https://mylearningspace.wlu.ca/d2l/home) or another
-   supported D2L course page and click the Motion toolbar icon.
-   Use the popup's explicit Start/Continue action to open the side panel and
-   begin or resume the workspace; the toolbar click alone does not create an
-   automatic group.
-
-Builds for open pull requests remain available from GitHub Actions. Tagged
-version releases (`v*`) continue to provide permanent versioned downloads.
-
-**From a checkout:**
-
-```bash
-npm run dist     # build + package
-```
-
-That writes `motion-extension-<version>.zip`. Unzip it and load the folder as
-above, or load `dist/` directly with **Load unpacked**.
-
-After replacing an unpacked build, click Motion's **Reload** control on the
-browser's Extensions page, then refresh already-open LMS pages. Reopening the
-panel alone can leave the old worker and content scripts running alongside the
-new interface. See Chrome's [component reload guidance](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world).
-
-Chrome 116 or newer; PDF text indexing requires Chromium 125 or newer.
-Drafting additionally needs Chrome's built-in on-device
-model — Motion says so plainly if it is unavailable rather than failing when you
-press the button.
-
-## Privacy
-
-Motion requests the narrowest permissions that make the current feature work,
-and the supported domains are visible in the extension's options. It stores
-coursework data locally in IndexedDB and bundles its fonts rather than loading
-them from a CDN. Local model mode stays on-device; BYOK cloud mode is described
-below.
-
-In local mode, model work stays on-device. In BYOK cloud mode, only during a
-model turn after disclosure acceptance, Motion sends your message, session
-plan/state labels, relevant notes, and bounded excerpts from pages Motion read
-for that session to the selected provider. Each source excerpt is at most
-8,000 characters and each request is at most 24,000 characters; excluded
-sources are omitted. Coursework data stays in IndexedDB; provider keys default
-to trusted session storage. Explicit opt-in stores keys only in the OS vault
-through the optional companion. Motion never stores LMS passwords or session tokens, and
-never bypasses institutional authentication. See [DATA](docs/DATA.md).
-
-Details and threat model: [`docs/SECURITY.md`](docs/SECURITY.md),
-[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+Early and under active development. The [roadmap](docs/ROADMAP.md) separates what works from what is only scaffolded. The privacy policy is [published](https://alexou8.github.io/motion/privacy.html). The Chrome Web Store [submission materials](CHROMEWEBSTORE.md) are prepared, but nothing has been submitted.
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
-| [`docs/PRD.md`](docs/PRD.md) | Product requirements and acceptance criteria |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Boundaries, data flow, extension lifecycle |
-| [`docs/DATA.md`](docs/DATA.md) | Data model, provenance, retention, deletion |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | Trust boundaries and secure-development rules |
-| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Threats, controls, residual risk |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phased milestones with evidence-based status |
-| [`docs/adr/`](docs/adr/) | Architecture decision records |
-| [`SKILLS.md`](SKILLS.md) | Installed agent skills and when they apply |
-| [`docs/development/vscode.md`](docs/development/vscode.md) | VS Code workspace, tasks, and extension debugging |
-
-## Chrome Web Store submission
-
-Run `npm run dist` to build and package the production extension. The package
-gate rejects test permissions, missing icons, development files, and missing
-bundled licenses. Listing copy, screenshots, permission explanations, and the
-remaining dashboard steps are in [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md); the
-privacy policy source is [docs/PRIVACY.md](docs/PRIVACY.md). Preparing a ZIP does
-not publish the extension or its policy.
+| [Features](docs/features.md) | Everything Motion does, and its design principles |
+| [Installing](docs/installing.md) | Builds, updates, requirements, API keys |
+| [Product requirements](docs/PRD.md) | Requirements and acceptance criteria |
+| [Architecture](docs/ARCHITECTURE.md) | Boundaries, data flow, extension lifecycle |
+| [Data](docs/DATA.md) | Data model, provenance, retention, deletion |
+| [Security](docs/SECURITY.md) and [threat model](docs/THREAT_MODEL.md) | Trust boundaries, threats, controls, residual risk |
+| [Design](docs/DESIGN.md) | Visual direction and tokens |
+| [Decision records](docs/adr/) | Why the main choices were made |
+| [Releases](docs/releases.md) and [public site](docs/site-hosting.md) | How builds and the demo are published |
 
 ## Licence
 
-MIT for Motion's own source. Bundled fonts are licensed separately — see
-[`LICENSES.md`](LICENSES.md).
+Motion's own source is [MIT](LICENSE). Bundled fonts and libraries keep their own licences, listed in [LICENSES.md](LICENSES.md).
 
-### Remember API keys securely
-
-Motion defaults to keys that last for the browser session. If you prefer to
-enter a key once, install the optional local [keychain companion](docs/keychain-companion.md)
-and choose **Remember key securely on this device** in Settings. The companion
-is a small local program that stores the key in your OS credential vault and
-lets Motion retrieve it after a restart. It has no server. **Forget key** removes
-both the remembered key and the current session copy.
+Motion is an independent project. It is not affiliated with or endorsed by D2L or any university.

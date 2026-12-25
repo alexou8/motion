@@ -1,5 +1,6 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ApprovalRequest } from '../../core/policy';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { Checklist } from '../../core/domain';
+import { tierOf, type ApprovalRequest } from '../../core/policy';
 import type {
   AgentSession,
   ActivityEntry,
@@ -18,7 +19,8 @@ import {
 } from '../../ui/components';
 import { cn } from '../../ui/components/cn';
 import { useNow } from '../../ui/useNow';
-import type { MotionCommand } from '../bridge';
+import type { MotionBridge, MotionCommand } from '../bridge';
+import { ChecklistView } from './ChecklistView';
 
 /** Mirrors `sessionMessageSchema`'s cap so a long paste is stopped in the field. */
 export const MESSAGE_MAX_LENGTH = 4_000;
@@ -35,6 +37,8 @@ export interface SessionViewProps {
   state: PanelState;
   session: AgentSession;
   send: (command: MotionCommand) => void | Promise<boolean>;
+  /** Reads a stored artifact back; absent when the panel cannot reach a worker. */
+  request?: MotionBridge['request'];
   onBack: () => void;
   now: Date;
 }
@@ -440,8 +444,77 @@ function SourcesSection({
   );
 }
 
-function ArtifactsSection({ session }: { session: AgentSession }) {
+/**
+ * A stored checklist, read back from the worker. The panel holds no database
+ * handle, so what is shown is always what was saved.
+ */
+function ChecklistArtifact({
+  checklistId,
+  request,
+}: {
+  checklistId: string;
+  request: NonNullable<MotionBridge['request']>;
+}) {
+  const [checklist, setChecklist] = useState<Checklist | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    void request<Checklist>({ type: 'get-checklist', checklistId }).then((result) => {
+      if (!current) return;
+      if (result.ok && result.data) setChecklist(result.data);
+      else setError('Motion could not open this checklist. It may have been deleted.');
+    });
+    return () => {
+      current = false;
+    };
+  }, [checklistId, request]);
+
+  if (error)
+    return (
+      <p role="alert" className="mt-2 text-xs text-danger">
+        {error}
+      </p>
+    );
+  if (!checklist)
+    return (
+      <p role="status" className="mt-2 text-xs text-ink-muted">
+        Opening checklist…
+      </p>
+    );
+
+  const toggle = async (command: MotionCommand) => {
+    if (command.type !== 'toggle-requirement') return;
+    const result = await request<{ updated: boolean }>(command);
+    if (!result.ok || !result.data?.updated) {
+      setError('Motion could not save that change.');
+      return;
+    }
+    setChecklist((latest) =>
+      latest
+        ? {
+            ...latest,
+            items: latest.items.map((item) =>
+              item.id === command.requirementId ? { ...item, done: command.done } : item,
+            ),
+          }
+        : latest,
+    );
+  };
+
+  return <ChecklistView embedded className="mt-2" checklist={checklist} send={toggle} />;
+}
+
+function ArtifactsSection({
+  session,
+  request,
+}: {
+  session: AgentSession;
+  request?: MotionBridge['request'];
+}) {
   if (session.artifacts.length === 0) return null;
+  // The newest checklist is the thing the student asked for; it starts open.
+  const newestChecklist = session.artifacts.filter((item) => item.kind === 'checklist').at(-1)?.id;
   return (
     <section className="grid gap-2" aria-labelledby="artifacts-title">
       <h2 className="text-md font-medium" id="artifacts-title">
@@ -450,12 +523,18 @@ function ArtifactsSection({ session }: { session: AgentSession }) {
       <ul className="grid gap-2">
         {session.artifacts.map((artifact) => (
           <li key={artifact.id}>
-            <details className="rounded border border-rule bg-surface px-3 py-2">
+            <details
+              className="rounded border border-rule bg-surface px-3 py-2"
+              open={artifact.id === newestChecklist}
+            >
               <summary className="cursor-pointer text-sm font-medium text-ink">
                 {artifact.title}{' '}
                 <span className="font-normal text-ink-muted">· {artifact.kind}</span>
               </summary>
               <p className="mt-2 text-xs text-ink-muted">Created {dateLabel(artifact.createdAt)}</p>
+              {artifact.kind === 'checklist' && request ? (
+                <ChecklistArtifact checklistId={artifact.refId} request={request} />
+              ) : null}
             </details>
           </li>
         ))}
@@ -561,8 +640,8 @@ function ApprovalItem({
   now: Date;
 }) {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const fresh =
-    approval.tier === 'fresh-confirmation' || (!approval.tier && approval.risk === 'high');
+  // Classified from the action, not from what the stored record says about itself.
+  const fresh = tierOf(approval.action) === 'fresh-confirmation';
   const expired =
     approval.status === 'expired' ||
     (approval.expiresAt !== null && new Date(approval.expiresAt).getTime() <= now.getTime());
@@ -600,7 +679,7 @@ function ApprovalItem({
           <AskedAgain reason={approval.askedAgainBecause} />
           <p>Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
-          <pre className="mt-2 max-h-32 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink">
+          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
             {safePayload(approval.payload)}
           </pre>
         </ConfirmDialog>
@@ -801,9 +880,9 @@ function SessionComposer({
   );
 }
 
-export function SessionView({ state, session, send, onBack, now }: SessionViewProps) {
+export function SessionView({ state, session, send, request, onBack, now }: SessionViewProps) {
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <SessionHeader state={state} session={session} onBack={onBack} />
       {state.corruptedRecords > 0 ? (
         <Callout variant="warning" title="Some information needs review">
@@ -815,10 +894,10 @@ export function SessionView({ state, session, send, onBack, now }: SessionViewPr
       <NeedsYouSection state={state} session={session} send={send} now={now} />
       <ConversationLog session={session} streaming={state.streaming} />
       <PlanSection session={session} />
+      <ArtifactsSection session={session} request={request} />
       <ActivitySection session={session} />
       <WorkspaceSection state={state} session={session} send={send} />
       <SourcesSection session={session} send={send} />
-      <ArtifactsSection session={session} />
       <SessionComposer state={state} session={session} send={send} />
     </div>
   );

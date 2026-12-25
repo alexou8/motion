@@ -34,9 +34,10 @@ export const approvalRequestSchema = z.object({
   action: actionTypeSchema,
   risk: riskLevelSchema,
   /**
-   * The tier this approval was requested under. Optional so approvals written
-   * before this field existed keep parsing; code that needs it falls back to
-   * `tierOf(action)`.
+   * The tier this approval was requested under, kept as an audit record.
+   * Optional so approvals written before this field existed keep parsing. It is
+   * never authority: every decision derives the tier from `action`, and a
+   * record that disagrees is refused (see {@link contradictsAction}).
    */
   tier: policyTierSchema.optional(),
   /** What Motion wants to do, in one plain sentence. */
@@ -136,11 +137,27 @@ export interface ApprovalUsabilityBinding {
 }
 
 /**
+ * Whether a stored record claims a tier or risk its own action does not have.
+ *
+ * `tier` and `risk` are both computed from the action when a record is written,
+ * so a mismatch means the record was corrupted, tampered with, or written under
+ * a classification that has since changed. In every case the student was shown
+ * a weaker or different request than the one about to run.
+ */
+export function contradictsAction(request: Pick<ApprovalRequest, 'action' | 'tier' | 'risk'>): boolean {
+  return (
+    (request.tier !== undefined && request.tier !== tierOf(request.action)) ||
+    request.risk !== riskOf(request.action)
+  );
+}
+
+/**
  * Whether an approval may be acted on right now.
  *
  * Deliberately conservative: a forbidden-tier action is never usable even
  * when a stored record claims approval, so a corrupted or tampered database
- * cannot unlock a capability the product does not have. When `binding` is
+ * cannot unlock a capability the product does not have. The tier always comes
+ * from the action, never from the record. When `binding` is
  * supplied (the engine always supplies it before executing a gated step), the
  * approval must also match the step's current digest and attempt — a stale,
  * replayed, or retargeted approval is rejected rather than honoured.
@@ -150,9 +167,15 @@ export function isApprovalUsable(
   now: Date,
   binding?: ApprovalUsabilityBinding,
 ): { usable: true } | { usable: false; reason: string } {
-  const tier = request.tier ?? tierOf(request.action);
+  const tier = tierOf(request.action);
   if (tier === 'forbidden') {
     return { usable: false, reason: 'This action is not something Motion performs.' };
+  }
+  if (contradictsAction(request)) {
+    return {
+      usable: false,
+      reason: 'This approval does not match how Motion classifies the action. Motion will ask again.',
+    };
   }
   if (request.status !== 'approved') {
     return { usable: false, reason: `Approval is ${request.status}, not approved.` };

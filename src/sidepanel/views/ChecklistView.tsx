@@ -7,6 +7,8 @@ export interface ChecklistViewProps {
   checklist: Checklist | null;
   send: (command: MotionCommand) => void | Promise<void>;
   building?: boolean;
+  /** Omits the title when the surrounding view already names the checklist. */
+  embedded?: boolean;
   className?: string;
 }
 
@@ -45,18 +47,18 @@ function ChecklistItem({
           />
           <span className="text-pretty">{requirement.text}</span>
         </label>
-        <p className="mt-2 text-xs text-ink-muted">Kind: {requirementKindLabel(requirement)}</p>
+        <p className="mt-1 text-xs text-ink-muted">Kind: {requirementKindLabel(requirement)}</p>
         <SourceLink
-          className="mt-1"
           href={requirement.provenance.sourceUrl}
-          pageTitle={requirement.provenance.pageTitle}
+          pageTitle={`Find in ${requirement.provenance.pageTitle || 'the source page'}`}
+          quote={requirement.text}
         />
       </div>
     </li>
   );
 }
 
-export function ChecklistView({ checklist, send, building = false, className }: ChecklistViewProps) {
+export function ChecklistView({ checklist, send, building = false, embedded = false, className }: ChecklistViewProps) {
   const items = checklist?.items ?? [];
 
   if (!checklist || items.length === 0) {
@@ -82,11 +84,18 @@ export function ChecklistView({ checklist, send, building = false, className }: 
   const currentChecklist = checklist;
 
   return (
-    <section className={cn('grid gap-3', className)} aria-labelledby="checklist-title">
+    <section
+      className={cn('grid gap-3', className)}
+      {...(embedded
+        ? { 'aria-label': checklist.title || 'Assignment checklist' }
+        : { 'aria-labelledby': 'checklist-title' })}
+    >
       <div>
-        <h1 className="text-lg font-medium text-balance" id="checklist-title">
-          {checklist?.title || 'Assignment checklist'}
-        </h1>
+        {embedded ? null : (
+          <h1 className="text-lg font-medium text-balance" id="checklist-title">
+            {checklist.title || 'Assignment checklist'}
+          </h1>
+        )}
         <p className="mt-1 text-sm text-ink-muted text-pretty">
           Each item came from the assignment instructions. Check the source when you need the original wording.
         </p>

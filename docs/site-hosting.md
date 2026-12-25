@@ -1,28 +1,75 @@
-# Public privacy policy
+# Public site
 
-Motion's policy is a standalone static page on GitHub Pages. It uses the same
-bundled brand artwork and licensed fonts as the extension, readable light/dark
-styles, section navigation, and a keyboard skip link. There are no scripts,
-analytics, cookies, third-party fonts, or contact forms on the page. GitHub
-operates the hosting infrastructure under its own privacy policy.
+The site at <https://alexou8.github.io/motion/> has two parts:
 
-`docs/PRIVACY.md` is the authoritative disclosure source. The page builder
-copies its headings, paragraphs and links without summarizing or changing them.
-The generated site and its fonts/licenses stay outside the extension package.
+| Address | Content | Source |
+| --- | --- | --- |
+| `/motion/` | Landing page with the interactive demo | `website/` |
+| `/motion/privacy.html` | Privacy policy, linked from the store listing | `docs/PRIVACY.md` |
 
-To update the published policy:
+Keep the policy address stable across releases. `docs/PRIVACY.md` is the
+authoritative disclosure. The builder copies its headings, paragraphs and links
+without changing them, and the policy page has no scripts. No page has
+analytics, cookies, third-party fonts or contact forms. GitHub operates the
+hosting under its own privacy policy.
 
-1. Edit `docs/PRIVACY.md` and its revision date when data practices change.
-2. Run `npm run build:site`, then review `.motion-site/privacy.html` in a browser,
-   including narrow screens, keyboard navigation and the full disclosure text.
-3. With publisher authorization and authenticated GitHub CLI access, run
-   `node scripts/publish-policy-site.mjs --publish`.
-4. Verify the public page while signed out at
-   <https://alexou8.github.io/motion/privacy.html>, compare its downloaded
-   `privacy.md` with the source, and update `CHROMEWEBSTORE.md`.
+## How the demo works
 
-Publishing creates or advances only the separate `gh-pages` branch and configures
-Pages for that branch. It does not push the extension's working branch or publish
-an extension release. Updates preserve branch history and existing Pages files;
-a conflicting Pages configuration stops publication. Keep the policy URL stable
-across extension releases.
+The demo runs the extension's own code. Each part gets a same-origin frame:
+
+| Frame | Runs |
+| --- | --- |
+| `demo/worker.html` | `src/background/service-worker.ts` |
+| `demo/panel.html` | `src/sidepanel/main.tsx` |
+| `demo/course.html`, one per simulated tab | A synthetic course page and `src/content/content-script.ts` |
+
+`website/demo/browser.ts` plays Chrome: tabs, groups, storage, alarms and
+message routing. `chromeApi.ts` gives each frame a `chrome` object on top of it.
+Messages cross frames as JSON with the sender details Chrome would attach, so
+Motion's own sender checks still apply. Records go into real IndexedDB, in a
+database created for that run.
+
+The site build changes Motion's source in exactly two ways, and fails if either
+stops matching:
+
+1. `window.location` in the content script becomes the synthetic page address,
+   because a frame cannot be on another host.
+2. The D2L adapter also accepts `lms.motion-demo.example`, a reserved host that
+   cannot resolve.
+
+Chrome's on-device model is always replaced by a lookup that answers the two
+submit messages and starts every reply with "Scripted demo reply". Its proposals
+pass through the real plan parser, tool guard and approval gate.
+
+To add a step, add an entry to `SCENES` in `website/demo/scenes.ts`, plus a page
+in `course.ts` if it needs one.
+
+## Keeping it out of the extension
+
+`website/` is a separate Vite project that the extension build never imports.
+`verifyStorePackage` rejects any package containing the demo's files, host or
+globals. `npm run test:site` copies the real demo output into a package and
+checks that the gate refuses it.
+
+## Building and publishing
+
+```bash
+npm run dev:site     # http://localhost:3300/motion/
+npm run build        # the site tests compare against the extension build
+npm run build:site   # emits .motion-site/
+npm run test:site
+```
+
+Every page has a strict content security policy: scripts, styles, fonts and
+images from the site only, and no connections.
+
+`.github/workflows/site.yml` builds, tests and publishes on each push to `main`.
+To publish by hand, with publisher authorization and an authenticated GitHub
+CLI, run `node scripts/publish-site.mjs --publish`.
+
+Publishing advances only the `gh-pages` branch and keeps its history. It
+overwrites the files it built, removes old hashed files under `demo-assets/`,
+and leaves every other file alone. A different Pages configuration stops it.
+
+After changing the policy, check the public page while signed out, compare its
+downloaded `privacy.md` with the source, and update `CHROMEWEBSTORE.md`.

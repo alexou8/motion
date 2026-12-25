@@ -48,7 +48,7 @@ const html = `<!doctype html>
 </html>
 `;
 await mkdir(join(output, 'assets'), { recursive: true });
-for (const name of ['index.html', 'privacy.html', '404.html']) await writeFile(join(output, name), html);
+await writeFile(join(output, 'privacy.html'), html);
 await writeFile(join(output, '.nojekyll'), '');
 await copyFile('docs/PRIVACY.md', join(output, 'privacy.md'));
 await copyFile('website/site.css', join(output, 'site.css'));

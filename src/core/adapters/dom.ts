@@ -103,10 +103,26 @@ export function attributeText(element: Element, names: readonly string[]): strin
   return '';
 }
 
+/**
+ * Query parameters that say which course or item a page is. Everything else in
+ * a query (session, tracking, view state) is dropped before a URL is stored.
+ */
+const PAGE_IDENTITY_PARAMS = new Set(['ou', 'orgunitid', 'db', 'qi', 'forumid', 'topicid']);
+
+/**
+ * The URL Motion stores as a source. Brightspace serves every assignment from
+ * one path and tells them apart by numeric ids in the query, so dropping the
+ * whole query would leave a link that opens nothing. An id the path already
+ * states adds nothing and is dropped too.
+ */
 export function canonicalUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    parsed.search = '';
+    const path = parsed.pathname.split('/');
+    const identity = [...parsed.searchParams].filter(
+      ([key, value]) => PAGE_IDENTITY_PARAMS.has(key.toLowerCase()) && /^\d+$/.test(value) && !path.includes(value),
+    );
+    parsed.search = new URLSearchParams(identity).toString();
     parsed.hash = '';
     return parsed.toString();
   } catch {
