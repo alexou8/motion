@@ -113,8 +113,9 @@ set on 2026-09-11 (to be folded into `DESIGN.md` as it is built):
 
 - **Look:** Claude-like — a serif for headings (a bundled open-licence face;
   Claude's own fonts are proprietary and may not ship), IBM Plex Sans for body,
-  a warm dark and light palette following the system setting, a terracotta
-  accent. Motion keeps its own name and mark; it does not imitate another
+  a warm dark and light palette following the system setting. The accent is the
+  purple `--color-signal`; ochre `--color-attention` is kept for things that
+  need a look. `src/ui/tokens.css` holds the current values. Motion keeps its own name and mark; it does not imitate another
   product's branding.
 - **Use:** ChatGPT-like — the side panel is the main surface, with a chat
   about the current page plus Motion's own task actions (prepare workspace,

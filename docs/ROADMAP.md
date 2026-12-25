@@ -19,10 +19,13 @@ phase entries below retain their original scope and evidence.
 - **Done:** completion is read from evidence. "Not submitted" and "0 submissions"
   no longer mark work complete, and old completions without evidence ask for review.
 - **Done:** an approval is tied to the control as it was reviewed. A changed
-  label, form target or value voids it (`npm run test:agent`).
+  label, form target or value voids it (`npm run test:agent`). Random synthetic
+  forms changed between the question and the click send what was approved or
+  nothing (`npm run test:approvals`).
 - **Done:** a checklist read again keeps ticks and the student's own items and
   flags changed instructions (`npm run test:checklist`).
-- **Limits:** synthetic pages only, no live course check. Dates inside PDFs and
+- **Limits:** synthetic pages only, no live course check yet;
+  [live-validation.md](live-validation.md) is the checklist for one. Dates inside PDFs and
   slides are not compared. See [ADR 0011](adr/0011-deadlines-and-completion-as-evidence.md).
 
 ## Local lecture text indexing (2026-10-04)

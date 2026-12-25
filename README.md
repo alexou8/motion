@@ -12,13 +12,13 @@ Nothing to install, and it takes under a minute. The extension's real code runs 
 
 ![The Motion demo on a synthetic course. A syllabus and an assignment list disagree and both wordings are shown, a moved deadline keeps its old date, a checklist item highlights its sentence, and a submission stops at an approval dialog.](docs/demo.gif)
 
-- **Your syllabus and Brightspace disagree.** Motion compares the dates on the pages you read and shows both wordings, how far apart they are, and what moved. Fixed rules decide, not a model. The earliest date drives reminders until you choose. [Rules](src/core/deadlines/verdict.ts) · [tests](src/core/deadlines/verdict.test.ts) · [ADR 0011](docs/adr/0011-deadlines-and-completion-as-evidence.md)
-- **Every date has a receipt.** Motion keeps the page's own words, a confidence level and the time it read them. A date with no time zone is marked for review. [Parser](src/core/parse/dueDate.ts) · [tests](src/core/parse/dueDate.test.ts)
+- **Your syllabus and Brightspace disagree.** Motion compares the dates on the pages you read and shows both wordings, how far apart they are, and what moved. Fixed rules decide, not a model. The earliest date that has not passed drives reminders until you choose. [Rules](src/core/deadlines/verdict.ts) · [tests](src/core/deadlines/verdict.test.ts) · [ADR 0011](docs/adr/0011-deadlines-and-completion-as-evidence.md)
+- **Every date has a receipt.** Motion keeps the page's own words, a confidence level and the time it read them. A date with no time zone is marked for review, unless a second source gives the same time. [Parser](src/core/parse/dueDate.ts) · [tests](src/core/parse/dueDate.test.ts)
 - **Checklists are read, not generated.** Each item links to the sentence it came from. Read the page again and your ticks stay while changed instructions are flagged. [Source](src/core/assist/requirements.ts) · [tests](src/core/assist/mergeChecklist.test.ts)
 - **Submitting needs a fresh yes.** An approval covers one control as you reviewed it, expires in two minutes and works once. If the button or form changes first, Motion asks again. No setting turns this off. [Policy](src/core/policy/approval.ts) · [tests](src/core/policy/policy.test.ts)
 - **Motion stands back during quizzes.** Inside a graded, timed or proctored attempt, both the panel and the background worker refuse to act. [Rules](src/core/policy/assessment.ts)
 
-The comparison covers pages you open and read in Motion. It skips dates inside PDFs and slides, and it has been tested on made-up courses, not yet on a live one.
+The comparison covers pages you open and read in Motion. It skips dates inside PDFs and slides, and it has been tested on made-up courses, not yet on a live one. [A ten-minute check](docs/live-validation.md) covers what to compare on your own.
 
 ## How it works
 
@@ -66,10 +66,10 @@ npm install
 npm run dev:site   # the demo at http://localhost:3300/motion/
 npm run build      # the extension, in dist/
 npm test           # unit, adapter fixture and policy tests
-npm run ci         # everything CI runs
+npm run ci         # the full local suite
 ```
 
-`npm run ci` also needs Python 3.10 or newer, available as `python3`, and `npx playwright install chromium`.
+`npm run ci` also needs Python 3.10 or newer, available as `python3`, and `npx playwright install chromium`. [CI](.github/workflows/validate.yml) runs the same checks. It also tests the oldest supported Node, packages both archives and verifies release versions and checksums.
 
 ## Testing
 
@@ -77,9 +77,10 @@ npm run ci         # everything CI runs
 | --- | --- |
 | Unit | Parsing, adapters on synthetic Brightspace fixtures, policy, storage, workflow recovery and the panel |
 | Extension in Chromium | The built extension against a fake LMS: conflicting and moved deadlines, checklists, sessions, approvals, coursework, documents and provider streaming |
+| Approvals in Chromium | Random made-up forms, changed between the question and the click. Each request matches what was approved, or nothing is sent |
 | Demo in Chromium | All six guided steps, on desktop and at 390px, with no outside requests |
 | Package | Permissions, hosts, licences, development files and demo code in the final ZIP |
-| Contrast | Every design token pair against WCAG 2.2 AA |
+| Contrast | Text and meaningful interface colours, on the backgrounds they are used on, against WCAG 2.2 AA in light and dark |
 
 The optional keychain companion has one check that CI cannot run. It is a [manual release gate](docs/releases.md#release-gate-for-the-keychain-companion).
 
