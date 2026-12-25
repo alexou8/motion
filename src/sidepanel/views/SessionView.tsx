@@ -673,7 +673,7 @@ function ApprovalItem({
         >
           <p>Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
-          <pre className="mt-2 max-h-32 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink">
+          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
             {safePayload(approval.payload)}
           </pre>
         </ConfirmDialog>
@@ -875,7 +875,7 @@ function SessionComposer({
 
 export function SessionView({ state, session, send, request, onBack, now }: SessionViewProps) {
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <SessionHeader state={state} session={session} onBack={onBack} />
       {state.corruptedRecords > 0 ? (
         <Callout variant="warning" title="Some information needs review">

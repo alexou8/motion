@@ -76,7 +76,9 @@ export function ConfirmDialog({
       }}
       onClose={() => onOpenChange(false)}
     >
-      <div className="grid max-w-[calc(100vw-2rem)] gap-4 p-4">
+      {/* The track may shrink below its content, so a long payload scrolls inside
+          the dialog instead of pushing the buttons off its edge. */}
+      <div className="grid max-w-[calc(100vw-2rem)] grid-cols-[minmax(0,1fr)] gap-4 p-4">
         <div>
           <h2 className="text-lg font-medium text-balance" id={titleId}>
             {title}

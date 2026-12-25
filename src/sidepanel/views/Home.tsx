@@ -133,7 +133,9 @@ function DateReceipt({ task, now }: { task: CourseTask; now: Date }) {
         <dd className="text-ink text-pretty break-words">{due.raw ? `“${due.raw}”` : 'No date text'}</dd>
         <dt>Confidence</dt>
         <dd className="text-ink text-pretty">
-          {CONFIDENCE_LABELS[due.confidence]}: {confidenceReason(due)}
+          {CONFIDENCE_LABELS[due.confidence]}
+          {due.confidence === 'high' && taskNeedsReview(task) ? ', but ' : ': '}
+          {confidenceReason(due)}
         </dd>
         <dt>Read</dt>
         <dd className="text-ink">
