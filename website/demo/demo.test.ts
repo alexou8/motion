@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resolveAdapter } from '@/core/adapters';
+import { HOST_PATTERNS } from '@/core/adapters/d2lHosts';
 import { sourceQuoteUrl } from '@/core/view/sourceQuote';
-import { SUBSTITUTIONS, contentSecurityPolicy, substitute } from '../vite.config';
+import { HOSTS_MODULE, SUBSTITUTIONS, contentSecurityPolicy, substitute } from '../vite.config';
 import { DEMO_ORIGIN, PAGES, dueText, pageAt, renderPage } from './course';
+import { HOST_PATTERNS as DEMO_HOSTS } from './hosts';
 import { SCRIPTED_LABEL, scriptedReply } from './scriptedModel';
 import { findQuotedText, parseTextFragment } from './textFragment';
 
@@ -14,14 +16,21 @@ describe('build substitutions', () => {
   });
 
   it('fails the build when the source no longer matches', () => {
-    expect(() => substitute('src/core/adapters/d2l.ts', 'const HOSTS = [];')).toThrow(/no longer matches/);
+    expect(() => substitute('src/content/observer.ts', 'const url = here();')).toThrow(/no longer matches/);
   });
 
   it('leaves every other file alone', () => {
     expect(substitute('src/core/policy/approval.ts', 'window.location')).toBe('window.location');
   });
 
-  it('is what makes the demo host readable: the real adapter refuses it', () => {
+  it('is not how the demo host becomes readable: the adapter imports its hosts from one module', () => {
+    const imports = [...readFileSync('src/core/adapters/d2l.ts', 'utf8').matchAll(/from '([^']+)'/g)].map((match) => match[1]!);
+    expect(imports.filter((path) => HOSTS_MODULE.find.test(path))).toEqual(['./d2lHosts']);
+    expect(DEMO_HOSTS.some((pattern) => pattern.test(new URL(DEMO_ORIGIN).hostname))).toBe(true);
+    expect(DEMO_HOSTS).toEqual(expect.arrayContaining([...HOST_PATTERNS]));
+  });
+
+  it('leaves the real adapter refusing the demo host', () => {
     expect(resolveAdapter(PAGES.assignment)).toBeNull();
   });
 });
@@ -50,6 +59,14 @@ describe('synthetic course', () => {
   it('recognises a page after Motion adds its own marker to the address', () => {
     expect(pageAt(`${PAGES.assignment}&motion_op=abc#:~:text=x`)).toBe('assignment');
     expect(pageAt(`${DEMO_ORIGIN}/d2l/lms/dropbox/user/folder_submit_files.d2l`)).toBeNull();
+  });
+
+  it('contradicts itself on purpose, and moves a date only when told to', () => {
+    const now = new Date('2026-12-25T12:00:00Z');
+    expect(renderPage(PAGES.syllabus, now).html).toContain('Jan 1, 2027 11:59 PM');
+    expect(renderPage(PAGES.assignments, now).html).toContain('Due on Jan 3, 2027 11:59 PM UTC');
+    expect(renderPage(PAGES.assignments, now).html).toContain('Jan 10, 2027');
+    expect(renderPage(PAGES.assignments, now, { samplingPlanMoved: true }).html).toContain('Jan 7, 2027');
   });
 
   it('dates its deadlines from today', () => {

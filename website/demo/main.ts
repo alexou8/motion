@@ -51,10 +51,10 @@ const context: SceneContext = {
   },
   panel,
   say,
-  async visit(page) {
+  async visit(page, { reload = false } = {}) {
     if (!browser.listTabs().some((tab) => tab.id === visitorTab))
       visitorTab = browser.createTab(PAGES[page], true).id;
-    else if (browser.tab(visitorTab).url !== PAGES[page]) browser.navigate(visitorTab, PAGES[page]);
+    else if (reload || browser.tab(visitorTab).url !== PAGES[page]) browser.navigate(visitorTab, PAGES[page]);
     browser.activate(visitorTab);
     await until(() => browser.tab(visitorTab).status === 'complete', 'the course page');
   },

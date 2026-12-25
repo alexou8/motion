@@ -11,23 +11,16 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
-import { DEMO_HOST } from './demo/course.ts';
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
-/** The only two changes made to Motion's source for the demo. */
+/** The only edit made to Motion's source for the demo. */
 export const SUBSTITUTIONS = [
   {
     // A frame cannot be on the synthetic host, so the content script is told.
     files: ['src/content/actor.ts', 'src/content/content-script.ts', 'src/content/observer.ts'],
     from: /\bwindow\.location\b/g,
     to: 'globalThis.__MOTION_DEMO_LOCATION__',
-  },
-  {
-    // The D2L adapter accepts the reserved synthetic host.
-    files: ['src/core/adapters/d2l.ts'],
-    from: /const HOST_PATTERNS: readonly RegExp\[\] = \[/g,
-    to: `$&/^${DEMO_HOST.replaceAll('.', '\\.')}$/i,`,
   },
 ] as const;
 
@@ -61,6 +54,13 @@ function demoSubstitutions(): Plugin {
     },
   };
 }
+
+/**
+ * The adapter's list of hosts, replaced by one that also has the synthetic
+ * host. Only the adapter's own import is redirected, so `demo/hosts.ts` can
+ * still read the real list.
+ */
+export const HOSTS_MODULE = { find: /^\.\/d2lHosts$/, replacement: at('./demo/hosts.ts') };
 
 /** Hash of the one inline style Motion adds to a page (its on-page pointer). */
 function pointerStyleHash(): string {
@@ -114,7 +114,7 @@ export default defineConfig({
   base: '/motion/',
   publicDir: false,
   plugins: [demoSubstitutions(), react(), strictPolicy()],
-  resolve: { alias: { '@': at('../src') } },
+  resolve: { alias: [{ find: '@', replacement: at('../src') }, HOSTS_MODULE] },
   define: { __MOTION_PROVIDER_BASE_URL__: JSON.stringify('') },
   worker: { format: 'es' },
   css: { postcss: at('../') },

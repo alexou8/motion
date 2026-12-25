@@ -11,12 +11,14 @@ export const DEMO_ORIGIN = `https://${DEMO_HOST}`;
 
 export const COURSE_NAME = 'TEST 101 Field Methods';
 export const ASSIGNMENT_TITLE = 'Site Survey Report';
+export const SECOND_ASSIGNMENT_TITLE = 'Sampling Plan';
 
 const COURSE_ID = '101';
 const ASSIGNMENT_ID = '11';
 const SECOND_ASSIGNMENT_ID = '12';
 
 export const PAGES = {
+  syllabus: `${DEMO_ORIGIN}/d2l/le/content/${COURSE_ID}/viewContent/21/View`,
   assignments: `${DEMO_ORIGIN}/d2l/lms/dropbox/user/folders_list.d2l?ou=${COURSE_ID}`,
   assignment: `${DEMO_ORIGIN}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=${COURSE_ID}&db=${ASSIGNMENT_ID}`,
   secondAssignment: `${DEMO_ORIGIN}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=${COURSE_ID}&db=${SECOND_ASSIGNMENT_ID}`,
@@ -25,6 +27,13 @@ export const PAGES = {
 } as const;
 
 export type PageName = keyof typeof PAGES;
+
+/** Edits the made-up instructor can make while the demo runs. */
+export interface CourseChanges {
+  samplingPlanMoved: boolean;
+}
+const UNCHANGED: CourseChanges = { samplingPlanMoved: false };
+const samplingPlanDays = ({ samplingPlanMoved }: CourseChanges) => (samplingPlanMoved ? 13 : 16);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,6 +52,7 @@ const shell = (body: string) => `
   <div class="d2l-navigation">
     <d2l-navigation-link><d2l-navigation-link-text>${COURSE_NAME}</d2l-navigation-link-text></d2l-navigation-link>
     <nav aria-label="Course">
+      <a href="${PAGES.syllabus}">Syllabus</a>
       <a href="${PAGES.assignments}">Assignments</a>
       <a href="${PAGES.quizzes}">Quizzes</a>
     </nav>
@@ -59,8 +69,22 @@ const submission = (action: string) => `
   </form>
   <p id="submission-result" role="status"></p>`;
 
-const BODIES: Record<PageName, (now: Date) => { title: string; html: string }> = {
-  assignments: (now) => ({
+const BODIES: Record<PageName, (now: Date, changes: CourseChanges) => { title: string; html: string }> = {
+  syllabus: (now) => ({
+    title: `Syllabus - ${COURSE_NAME}`,
+    html: `
+      <h1 class="d2l-page-title">Syllabus</h1>
+      <p>Field Methods introduces survey, sampling and record keeping outdoors.</p>
+      <h2>Assessment</h2>
+      <table class="d2l-table">
+        <thead><tr><th>Item</th><th>Weight</th><th>Due date</th></tr></thead>
+        <tbody>
+          <tr><td>${ASSIGNMENT_TITLE}</td><td>20%</td><td>${dueText(7, '', now).replace('Due on ', '')}</td></tr>
+          <tr><td>Weekly field notes</td><td>30%</td><td>Every Friday</td></tr>
+        </tbody>
+      </table>`,
+  }),
+  assignments: (now, changes) => ({
     title: `Assignments - ${COURSE_NAME}`,
     html: `
       <h1 class="d2l-page-title">Assignments</h1>
@@ -73,9 +97,9 @@ const BODIES: Record<PageName, (now: Date) => { title: string; html: string }> =
             <td><span class="d2l-dates-text">${dueText(9, ' UTC', now)}</span></td>
           </tr>
           <tr class="d2l-datalist-item">
-            <td><a href="${PAGES.secondAssignment}">Sampling Plan</a></td>
+            <td><a href="${PAGES.secondAssignment}">${SECOND_ASSIGNMENT_TITLE}</a></td>
             <td>10%</td>
-            <td><span class="d2l-dates-text">${dueText(16, '', now)}</span></td>
+            <td><span class="d2l-dates-text">${dueText(samplingPlanDays(changes), '', now)}</span></td>
           </tr>
         </tbody>
       </table>`,
@@ -103,11 +127,11 @@ const BODIES: Record<PageName, (now: Date) => { title: string; html: string }> =
       </table>
       ${submission(PAGES.assignment)}`,
   }),
-  secondAssignment: (now) => ({
-    title: `Sampling Plan - ${COURSE_NAME}`,
+  secondAssignment: (now, changes) => ({
+    title: `${SECOND_ASSIGNMENT_TITLE} - ${COURSE_NAME}`,
     html: `
-      <h1><a href="${PAGES.secondAssignment}">Sampling Plan</a></h1>
-      <p class="d2l-dates-text">${dueText(16, '', now)}</p>
+      <h1><a href="${PAGES.secondAssignment}">${SECOND_ASSIGNMENT_TITLE}</a></h1>
+      <p class="d2l-dates-text">${dueText(samplingPlanDays(changes), '', now)}</p>
       <h2>Instructions</h2>
       <p>Describe how you would sample plant cover across a 50 metre transect.</p>
       <ul>
@@ -152,13 +176,17 @@ export function pageAt(url: string): PageName | null {
   return found ? (found[0] as PageName) : null;
 }
 
-export function renderPage(url: string, now: Date = new Date()): { title: string; html: string } {
+export function renderPage(
+  url: string,
+  now: Date = new Date(),
+  changes: CourseChanges = UNCHANGED,
+): { title: string; html: string } {
   const name = pageAt(url);
   if (!name)
     return {
       title: `Not in this demo - ${COURSE_NAME}`,
       html: shell('<h1>This page is not part of the demo</h1><p>Use the course links above.</p>'),
     };
-  const { title, html } = BODIES[name](now);
+  const { title, html } = BODIES[name](now, changes);
   return { title, html: shell(html) };
 }

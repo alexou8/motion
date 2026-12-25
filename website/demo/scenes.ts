@@ -6,14 +6,14 @@
  * one). Nothing else has to change.
  */
 import { NO_GROUP, type DemoBrowser } from './browser';
-import { ASSIGNMENT_TITLE, PAGES, samePage, type PageName } from './course';
+import { ASSIGNMENT_TITLE, PAGES, SECOND_ASSIGNMENT_TITLE, samePage, type PageName } from './course';
 import { COMPOSER, until, type PanelDriver } from './panelDriver';
 
 export interface SceneContext {
   browser: DemoBrowser;
   panel: PanelDriver;
   /** Shows a course page in the visitor's own tab. */
-  visit(page: PageName): Promise<void>;
+  visit(page: PageName, options?: { reload?: boolean }): Promise<void>;
   say(message: string): void;
 }
 
@@ -29,11 +29,22 @@ export interface Scene {
 
 const FORM_REPLY = 'First I will look at the controls';
 const DATE_RECEIPT = /^How Motion read this date/;
+const DISAGREE = /^The syllabus and the assignment list disagree by/;
+const MOVED = /^The assignment list moved this date/;
+const STATEMENT = 'li p';
 const FIND_SOURCE = /^Find in /;
 const SOURCE_LINK = 'a[href*=":~:text="]';
 
 const dialog = ({ panel }: SceneContext) =>
   panel.document()?.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"], dialog[open]') ?? null;
+
+/** The visitor reads the assignment list once; later steps rely on it. */
+async function readAssignments({ panel, visit }: SceneContext): Promise<void> {
+  if (panel.find(DATE_RECEIPT, 'summary')) return;
+  await visit('assignments');
+  await panel.press(/^Read this page/);
+  await panel.waitFor(DATE_RECEIPT, 'summary');
+}
 
 async function buildChecklist({ panel, visit }: SceneContext): Promise<void> {
   if (panel.find(FIND_SOURCE, SOURCE_LINK)) return;
@@ -47,13 +58,49 @@ async function buildChecklist({ panel, visit }: SceneContext): Promise<void> {
 
 export const SCENES: readonly Scene[] = [
   {
+    id: 'conflict',
+    title: 'Your syllabus and Brightspace disagree',
+    body: `This course gives two dates for the ${ASSIGNMENT_TITLE}: one in the assignment list, another in the syllabus table. Motion reads both pages and shows them side by side. Reminders use the earlier date until you pick one.`,
+    action: 'Read both pages',
+    async run(context) {
+      const { panel, visit, say } = context;
+      if (!panel.find(DISAGREE, STATEMENT)) {
+        await readAssignments(context);
+        await visit('syllabus');
+        await panel.press(/^Read this page/);
+      }
+      panel.reveal((await panel.waitFor(DISAGREE, STATEMENT)).closest('li')!);
+      say('Each date keeps its exact wording and a link to the page. Choose one, or set your own. No AI decides this.');
+    },
+    isDone: ({ panel }) => panel.find(DISAGREE, STATEMENT) !== null,
+  },
+  {
+    id: 'moved',
+    title: 'A deadline moves',
+    body: `The made-up instructor now brings the ${SECOND_ASSIGNMENT_TITLE} forward. When you next read the page, Motion keeps the old date beside the new one and says when it noticed.`,
+    action: 'Move the date and read again',
+    async run(context) {
+      const { browser, panel, visit, say } = context;
+      if (!panel.find(MOVED, STATEMENT)) {
+        await readAssignments(context);
+        browser.course.samplingPlanMoved = true;
+        await visit('assignments', { reload: true });
+        await panel.press(/^Read this page/);
+      }
+      panel.reveal((await panel.waitFor(MOVED, STATEMENT)).closest('li')!);
+      say('The demo changed the course page, as an instructor would. Motion compared what it read before with what it read now.');
+    },
+    isDone: ({ panel }) => panel.find(MOVED, STATEMENT) !== null,
+  },
+  {
     id: 'deadline',
-    title: 'Read a deadline',
-    body: 'Motion reads the course page and lists what is due. Each date keeps the words it came from and how sure Motion is. One date here has no time zone, so Motion asks you to check it.',
+    title: 'Check where a date came from',
+    body: 'Each date keeps the words it came from and how sure Motion is. One date here has no time zone, so Motion asks you to check it.',
     action: 'Show where a date came from',
-    async run({ panel, visit, say }) {
+    async run(context) {
+      const { panel, visit, say } = context;
+      await readAssignments(context);
       await visit('assignments');
-      if (!panel.find(DATE_RECEIPT, 'summary')) await panel.press(/^Read this page/);
       const receipt = await panel.waitFor(DATE_RECEIPT, 'summary');
       if (!(receipt.parentElement as HTMLDetailsElement).open) receipt.click();
       panel.reveal(receipt);
@@ -64,8 +111,6 @@ export const SCENES: readonly Scene[] = [
         DATE_RECEIPT.test(summary.textContent?.trim() ?? ''),
       ),
   },
-  // SLOT: "Your syllabus and calendar disagree". The deadline conflict scene
-  // goes here once that feature is on this branch.
   {
     id: 'checklist',
     title: 'Build a checklist',

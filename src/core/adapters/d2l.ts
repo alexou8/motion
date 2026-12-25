@@ -27,14 +27,9 @@ import {
   readablePageText,
 } from './dom';
 import { d2lDateMentions } from './d2lDateMentions';
+import { HOST_PATTERNS } from './d2lHosts';
 import type { AdapterInput, LearningPlatformAdapter, PageDetection } from './types';
 import { evaluateAssessmentContext } from '@/core/policy/assessment';
-
-const HOST_PATTERNS: readonly RegExp[] = [
-  /(^|\.)brightspace\.com$/i,
-  /(^|\.)desire2learn\.com$/i,
-  /^mylearningspace\.wlu\.ca$/i,
-];
 
 const ROUTES: readonly { pattern: RegExp; pageType: PageType }[] = [
   { pattern: /^\/d2l\/home\/?$/i, pageType: 'dashboard' },

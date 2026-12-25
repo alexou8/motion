@@ -8,7 +8,7 @@ import { findQuotedText, parseTextFragment } from './textFragment';
 const browser = hostBrowser();
 const tabId = Number(new URLSearchParams(window.location.search).get('tab'));
 const { url } = browser.tab(tabId);
-const page = renderPage(url);
+const page = renderPage(url, new Date(), browser.course);
 
 document.title = page.title;
 document.body.innerHTML = page.html;

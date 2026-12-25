@@ -69,7 +69,7 @@ export function installChromeApi(browser: DemoBrowser, kind: ContextKind, tabId?
     kind,
     ...(tabId === undefined ? {} : { tabId }),
     message: (json, senderJson) =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
         let settled = false;
         const respond = (value?: unknown) => {
           if (settled) return;
@@ -77,6 +77,9 @@ export function installChromeApi(browser: DemoBrowser, kind: ContextKind, tabId?
           resolve(value === undefined ? null : JSON.stringify(value));
         };
         const results = onMessage.emit(JSON.parse(json), JSON.parse(senderJson) as SenderInfo, respond);
+        // Like Chrome, a frame whose script has not started has no receiving end.
+        if (results.length === 0)
+          return reject(new Error('Could not establish connection. Receiving end does not exist.'));
         // A listener keeps the channel open by returning true.
         if (!results.includes(true)) respond();
       }),

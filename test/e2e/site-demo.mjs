@@ -55,12 +55,27 @@ try {
     const started = Date.now();
 
     await run(0);
+    const card = panel.getByRole('listitem').filter({ has: panel.getByRole('heading', { name: 'Site Survey Report', level: 4 }) });
+    check('the first step is a syllabus that contradicts the assignment list', await card.getByText('The syllabus and the assignment list disagree by 2 days.').isVisible());
+    const sides = await card.getByRole('list', { name: 'What each source says' }).innerText();
+    check('both wordings are shown', /Site Survey Report \| Due: .* 11:59 PM/.test(sides) && /Due on .* 11:59 PM UTC/.test(sides));
+
+    await run(1);
+    const moved = panel.getByRole('listitem').filter({ has: panel.getByRole('heading', { name: 'Sampling Plan', level: 4 }) });
+    check('a moved deadline keeps the old date beside the new one', await moved.getByText('The assignment list moved this date 3 days earlier.').isVisible() && (await moved.locator('del').count()) === 1);
+    await moved.getByRole('button', { name: /Got it/ }).click();
+    await moved.waitFor({ state: 'hidden' });
+    await card.getByRole('button', { name: /Use this date.*the assignment list/ }).click();
+    await card.waitFor({ state: 'hidden' });
+    check('answers settle both', (await panel.getByText(/Check these dates/).count()) === 0);
+
+    await run(2);
     const receipt = panel.locator('details[open]', { hasText: 'How Motion read this date' });
     check('a deadline shows the page’s own words', /Due on .* 11:59 PM/.test(await receipt.innerText()));
     check('a deadline shows its confidence', /High, but the page gave no time zone/.test(await receipt.innerText()));
     check('a date without a zone asks for review', await panel.getByText('Needs review', { exact: true }).isVisible());
 
-    await run(1);
+    await run(3);
     const sources = panel.locator('a[href*=":~:text="]', { hasText: 'Find in' });
     check('the checklist has every stated requirement', (await sources.count()) >= 6);
     check(
@@ -71,7 +86,7 @@ try {
     await page.waitForTimeout(100);
     check('another item highlights a different sentence', (await highlighted(page)) === 'Compare your two visits in a single table.');
 
-    await run(2);
+    await run(4);
     const dialog = panel.getByRole('dialog');
     check('submitting stops at an approval', /Submit assignment/.test(await dialog.innerText()));
     check('the approval names the exact page', /folder_submit_files\.d2l\?ou=101&db=11/.test(await dialog.innerText()));
@@ -87,16 +102,16 @@ try {
     await page.waitForTimeout(500);
     check('declining submits nothing', (await shown().locator('#submission-result').innerText()) === '');
 
-    await run(2);
+    await run(4);
     await panel.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
     await shown().getByText('Simulated submission received').waitFor();
     check('a new approval submits exactly once', (await page.evaluate(() => window.motionDemoBrowser.submissions)) === 1);
 
-    await run(3);
+    await run(5);
     check('the panel stands back inside a quiz', await panel.getByText('Motion is standing back').isVisible());
     check('the quiz offers no composer', (await panel.locator('textarea').count()) === 0);
     check('the worker’s refusal is shown word for word', /Motion will not act inside this active assessment/.test(await page.locator('#status').innerText()));
-    check('all four steps finish within a minute', Date.now() - started < 60_000 && (await step(3).locator('.step-state').innerText()) === 'Done');
+    check('all six steps finish within a minute', Date.now() - started < 60_000 && (await step(5).locator('.step-state').innerText()) === 'Done');
 
     check('every request stayed on the site', requests.every((url) => url.startsWith(site.url)));
     const count = requests.length;
@@ -119,11 +134,11 @@ try {
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check('390px has no sideways scroll', (await overflow()) <= 0);
     await run(0);
-    for (const _ of [1, 2, 3]) {
+    for (const _ of [1, 2, 3, 4, 5]) {
       await page.locator('#next').click();
       await page.waitForFunction(() => !document.querySelector('#next').disabled);
     }
-    check('the next button walks the remaining steps', (await page.locator('.is-done').count()) === 4);
+    check('the next button walks the remaining steps', (await page.locator('.is-done').count()) === 6);
     check('390px still has no sideways scroll', (await overflow()) <= 0);
     check('the panel is usable at 390px', await panel.getByText('Motion is standing back').isVisible());
     assert.deepEqual(problems, []);

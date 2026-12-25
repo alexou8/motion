@@ -11,7 +11,7 @@
  * frame only ever holds objects of its own realm and nothing can share state
  * by reference.
  */
-import { samePage } from './course';
+import { samePage, type CourseChanges } from './course';
 
 export const EXTENSION_ID = 'motiondemomotiondemomotiondemomo';
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;
@@ -128,6 +128,8 @@ export class DemoBrowser {
   /** Facts the guide checks off. They are only ever set by what really happened. */
   readonly shownSources: string[] = [];
   submissions = 0;
+  /** What the made-up instructor has changed; pages read it when they load. */
+  readonly course: CourseChanges = { samplingPlanMoved: false };
   private nextId = 1;
   private frameSequence = 0;
   private workerReady!: () => void;
