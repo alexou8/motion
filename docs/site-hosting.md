@@ -34,8 +34,9 @@ stops matching:
 
 1. `window.location` in the content script becomes the synthetic page address,
    because a frame cannot be on another host.
-2. The D2L adapter also accepts `lms.motion-demo.example`, a reserved host that
-   cannot resolve.
+2. The adapter's host list (`src/core/adapters/d2lHosts.ts`) is swapped for
+   `website/demo/hosts.ts`, which adds `lms.motion-demo.example`, a reserved
+   host that cannot resolve.
 
 Chrome's on-device model is always replaced by a lookup that answers the two
 submit messages and starts every reply with "Scripted demo reply". Its proposals

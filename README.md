@@ -1,6 +1,6 @@
 # Motion
 
-**A Chrome side panel for Brightspace that shows where every deadline came from, and asks before it acts.**
+**A Chrome side panel for Brightspace that tells you when your course contradicts itself or a deadline moves, and shows the evidence.**
 
 [![Build](https://github.com/alexou8/motion/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/alexou8/motion/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/alexou8/motion)](https://github.com/alexou8/motion/releases/latest)
@@ -10,14 +10,15 @@
 
 Nothing to install, and it takes under a minute. The extension's real code runs on a made-up course.
 
-![The Motion demo on a synthetic course. A deadline opens to show the text it was read from, a checklist item highlights its sentence on the assignment page, and a submission stops at an approval dialog.](docs/demo.gif)
+![The Motion demo on a synthetic course. A syllabus and an assignment list disagree and both wordings are shown, a moved deadline keeps its old date, a checklist item highlights its sentence, and a submission stops at an approval dialog.](docs/demo.gif)
 
+- **Your syllabus and Brightspace disagree.** Motion compares the dates on the pages you read and shows both wordings, how far apart they are, and what moved. Fixed rules decide, not a model. The earliest date drives reminders until you choose. [Rules](src/core/deadlines/verdict.ts) · [tests](src/core/deadlines/verdict.test.ts) · [ADR 0011](docs/adr/0011-deadlines-and-completion-as-evidence.md)
 - **Every date has a receipt.** Motion keeps the page's own words, a confidence level and the time it read them. A date with no time zone is marked for review. [Parser](src/core/parse/dueDate.ts) · [tests](src/core/parse/dueDate.test.ts)
-- **Checklists are read, not generated.** Each item links to the sentence it came from. No model is involved. [Source](src/core/assist/requirements.ts)
-- **Submitting needs a fresh yes.** An approval is tied to one action on one target, expires in two minutes and works once. No setting turns this off. [Policy](src/core/policy/approval.ts) · [tests](src/core/policy/policy.test.ts)
+- **Checklists are read, not generated.** Each item links to the sentence it came from. Read the page again and your ticks stay while changed instructions are flagged. [Source](src/core/assist/requirements.ts) · [tests](src/core/assist/mergeChecklist.test.ts)
+- **Submitting needs a fresh yes.** An approval covers one control as you reviewed it, expires in two minutes and works once. If the button or form changes first, Motion asks again. No setting turns this off. [Policy](src/core/policy/approval.ts) · [tests](src/core/policy/policy.test.ts)
 - **Motion stands back during quizzes.** Inside a graded, timed or proctored attempt, both the panel and the background worker refuse to act. [Rules](src/core/policy/assessment.ts)
 
-<!-- SLOT: "Your syllabus and calendar disagree". Add the deadline-conflict point here, linked to its source and tests, once the feature is on this branch. -->
+The comparison covers pages you open and read in Motion. It skips dates inside PDFs and slides, and it has been tested on made-up courses, not yet on a live one.
 
 ## How it works
 
@@ -68,15 +69,15 @@ npm test           # unit, adapter fixture and policy tests
 npm run ci         # everything CI runs
 ```
 
-`npm run ci` also needs Python 3.10 or newer and `npx playwright install chromium`. On Windows, run it from Git Bash.
+`npm run ci` also needs Python 3.10 or newer, available as `python3`, and `npx playwright install chromium`.
 
 ## Testing
 
 | Layer | What it covers |
 | --- | --- |
 | Unit | Parsing, adapters on synthetic Brightspace fixtures, policy, storage, workflow recovery and the panel |
-| Extension in Chromium | The built extension against a fake LMS: sessions, approvals, coursework, documents and provider streaming |
-| Demo in Chromium | All four guided steps, on desktop and at 390px, with no outside requests |
+| Extension in Chromium | The built extension against a fake LMS: conflicting and moved deadlines, checklists, sessions, approvals, coursework, documents and provider streaming |
+| Demo in Chromium | All six guided steps, on desktop and at 390px, with no outside requests |
 | Package | Permissions, hosts, licences, development files and demo code in the final ZIP |
 | Contrast | Every design token pair against WCAG 2.2 AA |
 

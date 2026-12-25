@@ -1,0 +1,76 @@
+# ADR 0011 — Keep dates and completion as evidence, and reconcile them on read
+
+- **Status:** Accepted
+- **Date:** 2026-12-25
+
+## Context
+
+A task had one due date and one status, and the latest reading replaced both.
+That hid the two things a student most needs to hear: that the course
+contradicts itself, and that a date moved. It also made mistakes permanent. A
+row reading "Not submitted" or "0 submissions" contains the word "submitted",
+so it could mark work complete and silence its reminders.
+
+## Decision
+
+**Dates.** Every date is kept as a separate reading with its source, exact
+wording, page, first and last time seen, and parser confidence. A source that
+changes its date closes the old reading and opens a new one. `src/core/deadlines`
+compares the readings and returns one verdict. It is a pure module: no model, no
+network, no clock of its own.
+
+| Verdict | Meaning |
+| --- | --- |
+| Agreed | Every current source gives the same date |
+| Conflict | Current sources differ; the verdict says which and by how much |
+| Moved | One source changed its date; both dates and the time it was noticed are kept |
+| Uncertain | Only a date without a time, no time zone, or an ambiguous format |
+
+While sources conflict, the earliest date that has not passed drives reminders.
+An early reminder costs less than a late one. The student can pick a source or
+set one field. That answer survives rescans, and a new date from the course
+after it is raised again instead of being hidden.
+
+**Text.** Dates in a syllabus, announcement or instructions are applied only
+when a sentence has one date, wording that says it is a deadline, and one task
+named by its whole title or by a link. Anything weaker is offered as a suggestion and never applied.
+
+**Completion.** Status is a list of claims with wording, source and time.
+Newer evidence outranks older, an explicit reopening restores the task, and a
+page Motion cannot read adds no claim, so it never silences a reminder.
+
+**Old records.** Migration 5 re-derives evidence where the original wording was
+kept. A completion with no evidence is flagged for the student to confirm. Motion does not guess.
+
+**Approvals and checklists** follow the same idea. An approval stores a
+fingerprint of the control as it was reviewed (label, form action and method,
+page and payload). The content script compares it immediately before acting, and
+a difference voids the approval and asks again. Reading an assignment again
+updates its checklist in place: ticks and the student's own items stay, and
+changed instructions are flagged.
+
+## Consequences
+
+- Task records are larger. Readings are capped at 60 per task and status claims at 10.
+- "Earliest" can remind a student too soon until they answer the conflict.
+- Verdicts are computed on read, so a rule change needs no migration.
+
+## Limits
+
+- Only pages the student opens and reads count. There is no crawling, and dates
+  in PDFs and slides are not compared.
+- A date in text read before its task is known is not kept. Reading that page
+  again after the task exists picks it up.
+- Discussion posts are not used as evidence, because students write them.
+- The approval fingerprint cannot see inside an editor in a cross-origin frame.
+  It detects a changed page. It is not a signature against a compromised browser.
+- Checklist items are matched by wording. A heavily rewritten instruction shows
+  as one dropped item and one new one.
+
+## Verification
+
+`src/core/deadlines/*.test.ts`, `src/core/status/reconcile.test.ts`,
+`src/core/assist/mergeChecklist.test.ts`, the migration tests in
+`src/core/storage`, and three suites against the built extension:
+`npm run test:deadlines`, `npm run test:checklist` and `npm run test:agent`. All
+course content in them is synthetic. No live course has been used to check these rules.

@@ -190,6 +190,13 @@ closed. — *Mitigated (`src/core/policy/policy.test.ts`,
 `src/core/workflows/engine.test.ts`)*. The target digest is an integrity check,
 not protection against compromise of the privileged extension context.
 
+A page can also change after the student has read the dialog. The approval
+therefore carries a fingerprint of the reviewed control: label, form action and
+method, page and payload. The content script compares it immediately before the
+effect; a difference voids the approval and asks again. — *Mitigated
+(`src/content/actor.test.ts`, `npm run test:agent`)*. Text inside an editor in a
+cross-origin frame is not covered.
+
 ## T7 — Concurrent execution of the same workflow
 
 Messages, alarms and startup recovery can all observe the same queued workflow

@@ -10,12 +10,18 @@
 - **Extracts deadlines with their receipts.** Every due date keeps the raw text
   it came from, the page, when it was read, and how confident the parser was.
   Ambiguous dates are marked for review instead of being presented as fact.
+- **Tells you when your course contradicts itself.** Motion compares the dates
+  you have read on assignment pages, the calendar, syllabus text and
+  announcements. It shows disagreements and moved dates with the exact wording
+  of each, and reminds you by the earliest until you choose. Weak matches in
+  text are only suggested.
 - **Keeps coursework in one view.** Browse saved assignments, quizzes,
   discussions and lecture materials by course, type, status or title. Slides
   and handouts without deadlines stay visible without invented due dates. Read
   a content module or a supported topic to add its items.
 - **Turns an assignment into a checklist.** Every item links to the sentence it
-  came from. If the page states no requirements, Motion says so.
+  came from. If the page states no requirements, Motion says so. Read the page
+  again and your ticks stay, your own items stay, and changed instructions are flagged.
 - **Keeps notes attached to their source.** A note remembers the course, page
   and URL it came from, and separates what you wrote from what was captured
   from a page and what was generated.
