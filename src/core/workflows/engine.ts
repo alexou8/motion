@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { ReviewedTarget } from '../actor/contracts';
 import {
   consumeApproval,
   FRESH_APPROVAL_TTL_MS,
@@ -34,7 +35,9 @@ export type StepOutcome =
   | { kind: 'done'; result: string; sourcesVisited?: string[]; evidence?: Record<string, unknown> }
   | { kind: 'skipped'; reason: string }
   /** A recoverable obstacle: a login wall, a missing permission, a closed tab. */
-  | { kind: 'blocked'; reason: string };
+  | { kind: 'blocked'; reason: string }
+  /** Nothing was done: the target is no longer what the student approved. */
+  | { kind: 'review-again'; reason: string };
 
 export interface StepContext {
   workflow: Workflow;
@@ -42,6 +45,8 @@ export interface StepContext {
   /** Deterministic per (workflow, step, attempt); a retry produces a new one. */
   intentKey: string;
   now: Date;
+  /** What the student approved for this run, when the step needed an approval. */
+  reviewed?: ReviewedTarget;
   /**
    * Whether this execution still holds the workflow. Pausing or cancelling
    * clears the lease, and a newer claim bumps its generation; a capability with
@@ -62,6 +67,14 @@ export interface StepContext {
 export interface StepCapability {
   action: ActionType;
   execute(context: StepContext): Promise<StepOutcome>;
+  /**
+   * For actions on a page: reads the live target when approval is requested, so
+   * the student is asked about what is there now and the answer is tied to it.
+   * An approval without a reading is not usable for such a step.
+   */
+  review?(step: { workflow: Workflow; step: WorkflowStep }): Promise<
+    { kind: 'target'; target: ReviewedTarget } | { kind: 'blocked'; reason: string }
+  >;
   /**
    * Required for capabilities with effects outside IndexedDB. Called after a
    * restart when an intent was left `prepared`: it inspects real browser state
@@ -100,6 +113,15 @@ export interface PolicyContext {
   assessmentRestricted: boolean;
   /** Configurable actions the student has opted into running automatically. */
   allowedConfigurable: ReadonlySet<ActionType>;
+}
+
+/** The control as the approval shows it: its label, and where it sends. */
+function describeReviewed(target: ReviewedTarget): string {
+  const label = target.label ? `\u201c${target.label}\u201d` : `an unlabelled ${target.role}`;
+  const where = target.destination && target.request === 'click'
+    ? `, which ${target.formMethod ? 'sends to' : 'opens'} ${target.destination.replace(/^https?:\/\//, '')}`
+    : ` on ${target.origin.replace(/^https?:\/\//, '')}`;
+  return `${label}${where}`;
 }
 
 export class WorkflowEngine {
@@ -286,15 +308,18 @@ export class WorkflowEngine {
     }
 
     let consumedApprovalId: string | null = null;
+    let reviewed: ReviewedTarget | undefined;
     if (decision.decision === 'needs-approval' || decision.decision === 'needs-fresh-approval') {
       const gate = await this.checkApproval(
         workflow,
         step,
         generation,
+        capability,
         decision.decision === 'needs-fresh-approval' ? 'fresh-confirmation' : 'configurable',
       );
       if (gate.outcome !== 'proceed') return gate.outcome === 'halt' ? true : false; // 'denied': moved on, keep going
       consumedApprovalId = gate.approvalId;
+      reviewed = gate.reviewed;
     }
 
     const attempt = step.attempt + 1;
@@ -335,6 +360,7 @@ export class WorkflowEngine {
       step: this.currentStep(started) ?? step,
       intentKey,
       now: this.now(),
+      ...(reviewed ? { reviewed } : {}),
       stillCurrent: async () =>
         (await this.store.get(workflow.id))?.lease?.generation === generation,
     };
@@ -387,6 +413,20 @@ export class WorkflowEngine {
           warnings: [...new Set([...current.warnings, outcome.reason])],
           updatedAt: now,
         };
+      }
+
+      if (outcome.kind === 'review-again') {
+        // The answer was for something else. It is already spent; the step goes
+        // back to being asked, with nothing left to reconcile.
+        halted = false;
+        const next = this.patchStep(current, stepId, (s) => ({
+          ...s,
+          status: 'pending',
+          approvalId: null,
+          error: outcome.reason,
+          intent: null,
+        }));
+        return { ...next, status: this.transition(current.status, 'running'), updatedAt: now };
       }
 
       const next = this.patchStep(current, stepId, (s) => ({
@@ -456,6 +496,21 @@ export class WorkflowEngine {
     return true;
   }
 
+  private async blockStep(workflowId: string, stepId: string, generation: number, reason: string): Promise<void> {
+    const now = this.now().toISOString();
+    const updated = await this.store.update(workflowId, (current) => {
+      if (current.lease?.generation !== generation) return null;
+      const next = this.patchStep(current, stepId, (s) => ({ ...s, status: 'blocked', error: reason, finishedAt: now }));
+      return {
+        ...next,
+        status: this.transition(current.status, 'blocked'),
+        warnings: [...new Set([...current.warnings, reason])],
+        updatedAt: now,
+      };
+    });
+    if (updated) this.onChange(updated);
+  }
+
   private async failStep(workflowId: string, stepId: string, generation: number, message: string): Promise<void> {
     const now = this.now().toISOString();
     const updated = await this.store.update(workflowId, (current) => {
@@ -475,8 +530,9 @@ export class WorkflowEngine {
     workflow: Workflow,
     step: WorkflowStep,
     generation: number,
+    capability: StepCapability,
     tier: 'configurable' | 'fresh-confirmation',
-  ): Promise<{ outcome: 'proceed'; approvalId: string } | { outcome: 'halt' | 'denied' }> {
+  ): Promise<{ outcome: 'proceed'; approvalId: string; reviewed?: ReviewedTarget } | { outcome: 'halt' | 'denied' }> {
     const now = this.now();
     const attempt = step.attempt + 1;
     const target = String(step.input['target'] ?? workflow.title);
@@ -486,7 +542,14 @@ export class WorkflowEngine {
       const existing = await this.approvals.get(step.approvalId);
       if (existing) {
         const usable = isApprovalUsable(existing, now, { targetDigest: digest, stepAttempt: attempt });
-        if (usable.usable) return { outcome: 'proceed', approvalId: existing.id };
+        // Without a record of what was reviewed, the answer cannot be checked
+        // against the page, so it is asked for again.
+        if (usable.usable && (!capability.review || existing.reviewed))
+          return {
+            outcome: 'proceed',
+            approvalId: existing.id,
+            ...(existing.reviewed ? { reviewed: existing.reviewed } : {}),
+          };
         if (existing.status === 'denied') {
           await this.skipStep(workflow.id, step.id, generation, 'Declined.');
           return { outcome: 'denied' };
@@ -503,6 +566,12 @@ export class WorkflowEngine {
       }
     }
 
+    const review = await capability.review?.({ workflow, step });
+    if (review?.kind === 'blocked') {
+      await this.blockStep(workflow.id, step.id, generation, review.reason);
+      return { outcome: 'halt' };
+    }
+
     const approval: ApprovalRequest = {
       id: this.newId(),
       workflowId: workflow.id,
@@ -511,11 +580,13 @@ export class WorkflowEngine {
       risk: riskOf(step.action),
       tier,
       summary: step.title,
-      target,
+      target: review ? describeReviewed(review.target) : target,
       effect: String(step.input['effect'] ?? 'Motion will carry out this step.'),
       reversible: step.input['reversible'] !== false,
       payload: step.input,
       targetDigest: digest,
+      ...(review ? { reviewed: review.target } : {}),
+      ...(step.error ? { askedAgainBecause: step.error.slice(0, 500) } : {}),
       stepAttempt: attempt,
       status: 'pending',
       requestedAt: now.toISOString(),

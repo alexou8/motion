@@ -3,6 +3,7 @@ import { WorkflowEngine, type ApprovalStore, type StepCapability } from './engin
 import { InMemoryWorkflowStore } from '../storage/workflowStore';
 import { canTransition, LEASE_TTL_MS, type WorkflowDefinition } from './types';
 import type { ApprovalRequest } from '../policy';
+import type { ReviewedTarget } from '../actor/contracts';
 
 class MemoryApprovals implements ApprovalStore {
   readonly rows = new Map<string, ApprovalRequest>();
@@ -1024,5 +1025,114 @@ describe('claims after a pause', () => {
     await engine.advance(id);
     const afterRun = (await store.get(id))!.claimSeq;
     expect(afterRun).toBeGreaterThan(1);
+  });
+});
+
+describe('an approval is for the page as it was reviewed', () => {
+  const submit: WorkflowDefinition = {
+    id: 'submit',
+    version: 1,
+    title: 'Submit',
+    description: '',
+    plan: () => [
+      { id: 'send', title: 'Submit Assignment 2', action: 'submit-assignment', input: { target: 'Assignment 2' } },
+    ],
+  };
+  const target = (label: string): ReviewedTarget => ({
+    request: 'click',
+    origin: 'https://school.brightspace.com',
+    page: 'assignment-1',
+    role: 'button',
+    tag: 'button',
+    label,
+    formMethod: 'post',
+    destination: 'https://school.brightspace.com/d2l/submit',
+    contents: 'digest',
+  });
+
+  /** A page with one button; the capability refuses when it no longer matches, as the actor does. */
+  function page() {
+    const state = { label: 'Submit', sent: 0, restricted: false };
+    const approvals = new MemoryApprovals();
+    const engine = new WorkflowEngine({
+      store: new InMemoryWorkflowStore(),
+      approvals,
+      definitions: [submit],
+      now: clock().now,
+      newId,
+      ownerId: 'worker-a',
+      capabilities: [
+        {
+          action: 'submit-assignment',
+          review: async () =>
+            state.restricted
+              ? { kind: 'blocked', reason: 'This page is a graded attempt.' }
+              : { kind: 'target', target: target(state.label) },
+          execute: async ({ reviewed }) => {
+            if (reviewed?.label !== state.label)
+              return { kind: 'review-again', reason: `The control now says ${state.label}.` };
+            state.sent += 1;
+            return { kind: 'done', result: 'Submitted.' };
+          },
+        },
+      ],
+    });
+    const pending = () => [...approvals.rows.values()].filter((row) => row.status === 'pending');
+    return { state, approvals, engine, pending };
+  }
+
+  it('records the live control, not the words the plan used for it', async () => {
+    const { engine, pending } = page();
+    await engine.advance((await engine.create('submit')).id);
+    expect(pending()).toHaveLength(1);
+    expect(pending()[0]).toMatchObject({ reviewed: target('Submit') });
+    expect(pending()[0]!.target).toContain('Submit');
+    expect(pending()[0]!.target).toContain('school.brightspace.com/d2l/submit');
+  });
+
+  it('spends the answer and asks again when the page changed, then acts on the new answer', async () => {
+    const { engine, state, approvals, pending } = page();
+    const created = await engine.create('submit');
+    await engine.advance(created.id);
+    const first = pending()[0]!;
+
+    state.label = 'Delete';
+    const after = await engine.decideApproval(first.id, true);
+    expect(state.sent).toBe(0);
+    expect(after?.status).toBe('awaiting-approval');
+    expect(approvals.rows.get(first.id)?.consumedAt).toBeTruthy();
+    expect(pending()).toHaveLength(1);
+    const second = pending()[0]!;
+    expect(second.id).not.toBe(first.id);
+    expect(second.reviewed?.label).toBe('Delete');
+    expect(second.askedAgainBecause).toContain('Delete');
+
+    await engine.decideApproval(first.id, true);
+    expect(state.sent).toBe(0);
+
+    const done = await engine.decideApproval(second.id, true);
+    expect(done?.status).toBe('completed');
+    expect(state.sent).toBe(1);
+  });
+
+  it('does not use an approval saved without a record of what was reviewed', async () => {
+    const { engine, state, approvals, pending } = page();
+    const created = await engine.create('submit');
+    await engine.advance(created.id);
+    const { reviewed: _reviewed, ...old } = pending()[0]!;
+    approvals.rows.set(old.id, old);
+    await engine.decideApproval(old.id, true);
+    expect(state.sent).toBe(0);
+    expect(pending()).toHaveLength(1);
+    expect(pending()[0]!.id).not.toBe(old.id);
+  });
+
+  it('asks nothing when the control cannot be reviewed', async () => {
+    const { engine, state, approvals } = page();
+    state.restricted = true;
+    const parked = await engine.advance((await engine.create('submit')).id);
+    expect(parked?.status).toBe('blocked');
+    expect(parked?.steps[0]?.error).toContain('graded attempt');
+    expect(approvals.rows.size).toBe(0);
   });
 });

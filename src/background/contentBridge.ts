@@ -4,9 +4,12 @@ import {
   actorPortRequestSchema,
   actorPortResponseSchema,
   actResultSchema,
+  reviewTargetResultSchema,
   snapshotResultSchema,
   type ActRequest,
   type ActResult,
+  type ReviewedTarget,
+  type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
 import { connectActorPort } from './actorChannel';
@@ -66,12 +69,28 @@ export async function snapshotContentScript(tabId: number): Promise<SnapshotResu
   }
 }
 
+/** Describes the control an approval would be about. Null when the page cannot answer. */
+export async function reviewInContentScript(
+  tabId: number,
+  target: { snapshotId: string; handle: string; request: ReviewedTarget['request'] },
+): Promise<ReviewTargetResult | null> {
+  try {
+    const parsed = reviewTargetResultSchema.safeParse(
+      await sendToContentScript(tabId, { type: 'motion:review-target', ...target }),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Executes one schema-validated semantic actor request. */
 export async function actInContentScript(
   tabId: number,
   request: ActRequest,
   consequentialCapability = false,
   showOnPagePointer = true,
+  reviewed?: ReviewedTarget,
 ): Promise<ActResult | null> {
   try {
     const parsedRequest = actRequestSchema.parse(request);
@@ -83,6 +102,7 @@ export async function actInContentScript(
         authorization: actorAuthorizationSchema.parse({
           nonce: crypto.randomUUID(),
           ...(consequentialCapability ? { consequentialCapability: crypto.randomUUID() } : {}),
+          ...(reviewed ? { reviewed } : {}),
         }),
         // This is worker-resolved preference state, not page or model input.
         // The actor still owns the final restricted-context check.

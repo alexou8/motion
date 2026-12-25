@@ -4,6 +4,7 @@ import { SESSION_MESSAGE_SCHEMAS } from './sessionContracts';
 import { popupActionSchema } from '../view/popup';
 import { DOCUMENT_MESSAGE_SCHEMAS } from '../documents/library';
 import {
+  reviewTargetRequestSchema,
   snapshotRequestSchema,
 } from '../actor/contracts';
 
@@ -303,5 +304,6 @@ export const contentRequestSchema = z.union([
   // above — the schemas themselves (see core/actor/contracts.ts) are strict,
   // so a forged extra field never reaches the content script's actor.
   snapshotRequestSchema,
+  reviewTargetRequestSchema,
 ]);
 export type ContentRequest = z.infer<typeof contentRequestSchema>;

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_FILL_VALUE_LENGTH,
+  actorAuthorizationSchema,
   clickActionSchema,
   fillActionSchema,
   snapshotResultSchema,
 } from './contracts';
 
 describe('actor contracts', () => {
+  it('rejects a consequential authorization that does not say what was reviewed', () => {
+    const nonce = '00000000-0000-4000-8000-000000000001';
+    expect(actorAuthorizationSchema.safeParse({ nonce }).success).toBe(true);
+    expect(actorAuthorizationSchema.safeParse({ nonce, consequentialCapability: nonce }).success).toBe(false);
+  });
+
   it('rejects a click request carrying a forged selector field', () => {
     const result = clickActionSchema.safeParse({
       type: 'click',

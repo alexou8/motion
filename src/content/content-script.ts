@@ -5,7 +5,7 @@
  * (`actor.ts`, the only code here that ever changes a page) behind a single
  * validated message listener. See ARCH D7 / VISION §8.
  */
-import { actWithPresence, buildSnapshot } from '@/content/actor';
+import { actWithPresence, buildSnapshot, reviewTarget } from '@/content/actor';
 import { extract, initObserver, readContent } from '@/content/observer';
 import { contentRequestSchema } from '@/core/messaging';
 import { ACTOR_PORT_NAME, actorPortRequestSchema, actorPortResponseSchema, type ActRequest } from '@/core/actor/contracts';
@@ -64,6 +64,9 @@ export function handleContentRequest(
       return undefined;
     case 'motion:snapshot':
       sendResponse(buildSnapshot());
+      return undefined;
+    case 'motion:review-target':
+      sendResponse(reviewTarget(parsed.data.snapshotId, parsed.data.handle, parsed.data.request));
       return undefined;
     case 'motion:discover-deadlines':
       {
@@ -145,6 +148,7 @@ if (typeof chrome.runtime.onConnect?.addListener === 'function') {
       void (async () => {
         const value = await actWithPresence(action as ActRequest, {
           consequentialCapability: authorization.consequentialCapability !== undefined,
+          ...(authorization.reviewed ? { reviewed: authorization.reviewed } : {}),
           signal: controller.signal,
         }, showOnPagePointer).catch(() => ({
           ok: false as const,

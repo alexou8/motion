@@ -7,6 +7,7 @@ import {
 } from '@/core/workflows';
 import { InMemoryWorkflowStore } from '@/core/storage/workflowStore';
 import type { ApprovalRequest } from '@/core/policy';
+import type { ReviewedTarget } from '@/core/actor/contracts';
 import { DEFAULT_AI_PREFERENCES } from '@/core/ai/preferences';
 import { handleAiMessage } from './aiHandlers';
 import { abortCloudRequests } from './cloudRequests';
@@ -25,6 +26,16 @@ const URLS = [
   'https://school.brightspace.com/d2l/le/content/363/viewContent/12/View',
   'https://school.brightspace.com/d2l/le/content/363/viewContent/13/View',
 ];
+
+const SYNTHETIC_TARGET: ReviewedTarget = {
+  request: 'click',
+  origin: 'https://school.brightspace.com',
+  page: 'https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=363&db=101',
+  role: 'button',
+  tag: 'button',
+  label: 'Submit',
+  contents: 'synthetic-digest',
+};
 
 function context(
   intentKey = 'wf-1:open-sources:1',
@@ -637,7 +648,10 @@ describe('capability boundaries', () => {
     const engine = new WorkflowEngine({
       store: new InMemoryWorkflowStore(),
       approvals: new MemoryApprovals(),
-      capabilities: buildCapabilities(new FakeTabs(), { act }),
+      capabilities: buildCapabilities(new FakeTabs(), {
+        act,
+        review: async () => ({ ok: true, target: SYNTHETIC_TARGET }),
+      }),
       definitions: [agentTurn],
       now: () => new Date(NOW),
       newId: () => 'approval-1',
@@ -663,5 +677,17 @@ describe('capability boundaries', () => {
     const waiting = await engine.advance(workflow.id);
     expect(waiting?.status).toBe('awaiting-approval');
     expect(act).not.toHaveBeenCalled();
+  });
+
+  it('asks again, rather than failing, when the page changed after the approval', async () => {
+    await seedSession({ workspace: { groupId: 100, groupTitle: 'Motion · CP363 · A2', sessionKey: 'session-1', ownedTabIds: [10], adoptedTabIds: [], releasedTabIds: [] } });
+    const act = vi.fn(async () => ({ ok: false, error: 'changed-since-review' as const, message: 'The control now says Delete.' }));
+    const capability = buildCapabilities(new FakeTabs(), { act }).find((item) => item.action === 'submit-assignment')!;
+    const actorContext = { ...context(), reviewed: SYNTHETIC_TARGET };
+    actorContext.step.action = 'submit-assignment';
+    actorContext.step.input = { tabId: 10, snapshotId: 'snap-1', handle: 'e1' };
+    actorContext.step.consumedApprovalId = 'fresh-approval';
+    await expect(capability.execute(actorContext)).resolves.toEqual({ kind: 'review-again', reason: 'The control now says Delete.' });
+    expect(act).toHaveBeenCalledWith(10, expect.objectContaining({ type: 'click' }), true, true, SYNTHETIC_TARGET);
   });
 });

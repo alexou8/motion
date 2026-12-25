@@ -14,14 +14,17 @@
  * label field back; nothing about that string is ever executed.
  */
 import { boundedVisibleText, composedParent, elementLabelText, openShadowMatches, resolveAdapter } from '@/core/adapters';
-import { evaluateAssessmentContext } from '@/core/policy';
+import { contentDigest, evaluateAssessmentContext } from '@/core/policy';
 import {
   MAX_LABEL_LENGTH,
   MAX_SNAPSHOT_ELEMENTS,
+  changeSinceReview,
   type ActRequest,
   type ActResult,
   type ElementDescriptor,
   type ElementRole,
+  type ReviewedTarget,
+  type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
 import { createMotionPresence, type MotionPresence } from '@/content/presence';
@@ -59,6 +62,8 @@ let presence: MotionPresence | null = null;
 
 type ActorOptions = {
   consequentialCapability?: boolean;
+  /** What the student approved; checked against the live page before acting. */
+  reviewed?: ReviewedTarget;
   /** Only the authenticated content-script port provides this local signal. */
   signal?: AbortSignal;
   /** Test seam; production navigation always uses `window.location.assign`. */
@@ -132,6 +137,10 @@ function computeLabel(element: Element): string {
   const textContent = elementLabelText(element);
   if (textContent) return textContent.slice(0, MAX_LABEL_LENGTH);
 
+  // An input button is labelled by its value.
+  if (element instanceof HTMLInputElement && ['submit', 'button', 'reset'].includes(element.type) && element.value.trim())
+    return element.value.trim().slice(0, MAX_LABEL_LENGTH);
+
   const title = element.getAttribute('title')?.trim();
   if (title) return title.slice(0, MAX_LABEL_LENGTH);
 
@@ -192,18 +201,107 @@ function isDisabled(element: Element): boolean {
   return element.getAttribute('aria-disabled')?.toLowerCase() === 'true';
 }
 
-function formInfo(element: Element): { formMethod?: string; formActionPath?: string } {
-  const form = (element as { form?: HTMLFormElement | null }).form ?? element.closest('form');
-  if (!form) return {};
-  const formMethod = (form.getAttribute('method') ?? 'get').toLowerCase();
-  let formActionPath: string | undefined;
+function formOf(element: Element): HTMLFormElement | null {
+  const owner = (element as { form?: unknown }).form;
+  return owner instanceof HTMLFormElement ? owner : element.closest('form');
+}
+
+/** Where a form sends, honouring a submit button's own `formaction` and `formmethod`. */
+function formTarget(element: Element): { method: string; action: URL | null } | null {
+  const form = formOf(element);
+  if (!form) return null;
+  const submitter = element instanceof HTMLButtonElement || element instanceof HTMLInputElement;
+  const own = (name: string) => (submitter ? element.getAttribute(name) : null);
+  const method = (own('formmethod') ?? form.getAttribute('method') ?? 'get').toLowerCase();
   try {
-    const action = form.getAttribute('action');
-    formActionPath = action ? new URL(action, currentUrl()).pathname : new URL(currentUrl()).pathname;
+    return { method, action: new URL(own('formaction') || form.getAttribute('action') || currentUrl(), currentUrl()) };
   } catch {
-    formActionPath = undefined;
+    return { method, action: null };
   }
-  return { formMethod, formActionPath };
+}
+
+function formInfo(element: Element): { formMethod?: string; formActionPath?: string } {
+  const target = formTarget(element);
+  if (!target) return {};
+  return { formMethod: target.method, formActionPath: target.action?.pathname };
+}
+
+function fieldValue(field: Element): string {
+  if (field instanceof HTMLInputElement) {
+    if (field.type === 'password') return '';
+    if (field.type === 'checkbox' || field.type === 'radio') return `${field.value}:${field.checked}`;
+    if (field.type === 'file')
+      return Array.from(field.files ?? [], (file) => `${file.name}:${file.size}:${file.lastModified}`).join('|');
+    return field.value;
+  }
+  if (field instanceof HTMLSelectElement) return Array.from(field.selectedOptions, (option) => option.value).join('|');
+  if (field instanceof HTMLTextAreaElement) return field.value;
+  if (field instanceof HTMLIFrameElement) {
+    // Rich-text editors keep the text being written in a same-origin frame.
+    try {
+      const body = field.contentDocument;
+      return body && (body.designMode === 'on' || body.body?.isContentEditable) ? body.body.textContent ?? '' : '';
+    } catch {
+      return '';
+    }
+  }
+  return field.textContent ?? '';
+}
+
+const FIELD_SELECTOR = 'input, textarea, select, iframe, [contenteditable=""], [contenteditable="true"]';
+
+/** Everything a click would send, or the value a fill, choice or toggle replaces. */
+function contentsOf(element: Element, request: ReviewedTarget['request']): string {
+  if (request !== 'click') return contentDigest(fieldValue(element));
+  const form = formOf(element);
+  const fields = form
+    ? new Set([...Array.from(form.elements), ...form.querySelectorAll(FIELD_SELECTOR)])
+    // Without a form, a page script gathers whatever is on the page. Hidden
+    // fields are left out there: nothing ties them to this button.
+    : new Set(Array.from(openShadowMatches(document, FIELD_SELECTOR)).filter((field) => field.getAttribute('type')?.toLowerCase() !== 'hidden'));
+  const query = (form ? formTarget(element)?.action : linkOf(element))?.search ?? '';
+  return contentDigest(JSON.stringify([
+    query,
+    ...Array.from(fields, (field) => [field.getAttribute('name') ?? field.id, fieldValue(field)]),
+  ]));
+}
+
+function linkOf(element: Element): URL | null {
+  const href = hrefOf(element);
+  return href ? new URL(href) : null;
+}
+
+/** The live control as the student would be asked about it. */
+function describeForReview(element: Element, handle: string, request: ReviewedTarget['request']): ReviewedTarget {
+  const descriptor = describe(element, handle);
+  const url = currentUrl();
+  const form = formTarget(element);
+  const destination = linkOf(element) ?? form?.action ?? null;
+  return {
+    request,
+    origin: new URL(url).origin,
+    page: (resolveAdapter(url)?.pageIdentity(url) ?? url).slice(0, 2_000),
+    role: descriptor.role,
+    tag: descriptor.tag,
+    ...(descriptor.type ? { type: descriptor.type } : {}),
+    label: descriptor.label,
+    ...(descriptor.name ? { name: descriptor.name } : {}),
+    ...(form ? { formMethod: form.method.slice(0, 20) } : {}),
+    ...(destination ? { destination: `${destination.origin}${destination.pathname}`.slice(0, 2_000) } : {}),
+    contents: contentsOf(element, request),
+  };
+}
+
+/** Reads a control so an approval can be tied to it. Changes nothing. */
+export function reviewTarget(snapshotId: string, handle: string, request: ReviewedTarget['request']): ReviewTargetResult {
+  const element = resolveHandle(snapshotId, handle);
+  if (!(element instanceof Element))
+    return { ok: false, message: element.error.ok ? 'That element is not available.' : element.error.message };
+  if (!belongsToOpenPage(element) || !isVisible(element))
+    return { ok: false, message: 'That element is no longer on the page.' };
+  const restriction = isRestricted();
+  if (restriction.restricted) return { ok: false, message: restriction.reason };
+  return { ok: true, target: describeForReview(element, handle, request) };
 }
 
 function hrefOf(element: Element): string | undefined {
@@ -351,6 +449,23 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
 
   if (request.type !== 'scrollTo' && request.type !== 'focus' && isDisabled(element)) {
     return { ok: false, error: 'disabled', message: 'That element is disabled.', evidence: { descriptor } };
+  }
+
+  // Last check before any effect, in the same synchronous turn as the effect,
+  // so the page has no chance to change in between.
+  if (options.reviewed) {
+    const live = request.type === 'scrollTo' || request.type === 'focus'
+      ? null
+      : describeForReview(element, handle, request.type);
+    const change = live ? changeSinceReview(options.reviewed, live) : 'the action is not the one you approved';
+    if (change) {
+      return {
+        ok: false,
+        error: 'changed-since-review',
+        message: `The page changed after you approved this: ${change}. Motion did nothing.`.slice(0, 500),
+        evidence: { descriptor },
+      };
+    }
   }
 
   switch (request.type) {

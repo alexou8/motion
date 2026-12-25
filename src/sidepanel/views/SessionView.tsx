@@ -546,6 +546,11 @@ function safePayload(payload: Record<string, unknown>): string {
  * an "always allow" — there is no such control for this tier anywhere in the
  * product (ARCH D5).
  */
+/** Why an earlier answer was not used. */
+function AskedAgain({ reason }: { reason?: string }) {
+  return reason ? <p className="mb-2 text-sm text-attention text-pretty">{reason} Please review it again.</p> : null;
+}
+
 function ApprovalItem({
   approval,
   send,
@@ -592,6 +597,7 @@ function ApprovalItem({
           onConfirm={() => decide(true)}
           onDecline={() => decide(false)}
         >
+          <AskedAgain reason={approval.askedAgainBecause} />
           <p>Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
           <pre className="mt-2 max-h-32 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink">
@@ -605,6 +611,7 @@ function ApprovalItem({
   return (
     <li className="grid gap-2 rounded border border-attention bg-surface px-3 py-2 text-sm">
       <span className="text-ink text-pretty">{approval.summary}</span>
+      <AskedAgain reason={approval.askedAgainBecause} />
       <span className="text-xs text-ink-muted text-pretty">
         {approval.target} — {approval.effect}
       </span>

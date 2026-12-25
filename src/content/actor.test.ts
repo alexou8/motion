@@ -452,4 +452,117 @@ describe('content actor', () => {
     expect(document.getElementById('motion-presence-live')).toBeNull();
     vi.useRealTimers();
   });
+
+  describe('what the student approved', () => {
+    const PAGE = `
+      <form method="post" action="/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1">
+        <input type="hidden" name="folder" value="1" />
+        <textarea name="comments">First draft</textarea>
+        <button type="submit" name="send">Submit Assignment</button>
+      </form>
+      <a href="/d2l/le/content/363/viewContent/1/View" role="button">Synthetic reading</a>
+    `;
+
+    async function approvedClick(html = PAGE, selector = 'button') {
+      document.body.innerHTML = html;
+      const submitted = vi.fn((event: Event) => event.preventDefault());
+      document.addEventListener('submit', submitted, { once: true });
+      const actor = await loadActor();
+      const snapshot = actor.buildSnapshot();
+      const index = [...document.querySelectorAll('textarea, button, a')].indexOf(document.querySelector(selector)!);
+      const handle = snapshot.elements[index]!.handle;
+      const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+      if (!review.ok) throw new Error(review.message);
+      const navigate = vi.fn();
+      const click = () =>
+        actor.act(
+          { type: 'click', snapshotId: snapshot.snapshotId, handle },
+          { consequentialCapability: true, reviewed: review.target, navigate },
+        );
+      return { actor, snapshot, handle, reviewed: review.target, click, submitted, navigate };
+    }
+
+    it('acts when the page is exactly as it was reviewed', async () => {
+      const { click, submitted, reviewed } = await approvedClick();
+      expect(reviewed).toMatchObject({
+        request: 'click',
+        origin: 'https://school.brightspace.com',
+        label: 'Submit Assignment',
+        formMethod: 'post',
+        destination: 'https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l',
+      });
+      expect(click().ok).toBe(true);
+      expect(submitted).toHaveBeenCalledTimes(1);
+    });
+
+    it('never puts what the student wrote into the record', async () => {
+      const { reviewed } = await approvedClick();
+      expect(JSON.stringify(reviewed)).not.toContain('First draft');
+    });
+
+    const form = () => document.querySelector('form')!;
+    const button = () => document.querySelector('button')!;
+    it.each<[string, () => void]>([
+      ['the label', () => { button().textContent = 'Delete Assignment'; }],
+      ['the accessible name', () => { button().setAttribute('aria-label', 'Withdraw'); }],
+      ['the form path', () => { form().setAttribute('action', '/d2l/lms/dropbox/user/folder_delete.d2l?db=1'); }],
+      ['the form query', () => { form().setAttribute('action', '/d2l/lms/dropbox/user/folder_submit_files.d2l?db=2'); }],
+      ['the form origin', () => { form().setAttribute('action', 'https://elsewhere.example/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1'); }],
+      ['the form method', () => { form().setAttribute('method', 'get'); }],
+      ['the button destination', () => { button().setAttribute('formaction', '/d2l/other'); }],
+      ['the button method', () => { button().setAttribute('formmethod', 'get'); }],
+      ['a visible field', () => { document.querySelector('textarea')!.value = 'Someone else wrote this'; }],
+      ['a hidden field', () => { document.querySelector<HTMLInputElement>('input[type="hidden"]')!.value = '2'; }],
+      ['a field that was added', () => { form().insertAdjacentHTML('beforeend', '<input type="hidden" name="final" value="yes">'); }],
+      ['the page', () => { vi.stubGlobal('location', new URL('https://school.brightspace.com/d2l/le/content/999/home')); }],
+      ['the site', () => { vi.stubGlobal('location', new URL('https://other.brightspace.com/d2l/le/content/363/home')); }],
+    ])('does nothing when %s changed after the review', async (_what, change) => {
+      const { click, submitted } = await approvedClick();
+      change();
+      expect(click()).toMatchObject({ ok: false, error: 'changed-since-review' });
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when a link was pointed somewhere else', async () => {
+      const { click, navigate } = await approvedClick(PAGE, 'a');
+      document.querySelector('a')!.setAttribute('href', '/d2l/le/content/363/viewContent/2/View');
+      expect(click()).toMatchObject({ ok: false, error: 'changed-since-review' });
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('does not carry an approval over to another kind of action', async () => {
+      document.body.innerHTML = '<input type="checkbox" name="agree" aria-label="Agree" />';
+      const { buildSnapshot, reviewTarget, act } = await loadActor();
+      const { snapshotId, elements } = buildSnapshot();
+      const handle = elements[0]!.handle;
+      const review = reviewTarget(snapshotId, handle, 'click');
+      if (!review.ok) throw new Error(review.message);
+      const result = act({ type: 'toggle', snapshotId, handle, checked: true }, { reviewed: review.target });
+      expect(result).toMatchObject({ ok: false, error: 'changed-since-review' });
+      expect(document.querySelector('input')!.checked).toBe(false);
+    });
+
+    it('does not overwrite text the student typed after approving a fill', async () => {
+      document.body.innerHTML = '<input type="text" name="draft" aria-label="Draft" value="old" />';
+      const { buildSnapshot, reviewTarget, act } = await loadActor();
+      const { snapshotId, elements } = buildSnapshot();
+      const handle = elements[0]!.handle;
+      const review = reviewTarget(snapshotId, handle, 'fill');
+      if (!review.ok) throw new Error(review.message);
+      const field = document.querySelector('input')!;
+      field.value = 'typed since';
+      expect(act({ type: 'fill', snapshotId, handle, value: 'new' }, { reviewed: review.target }))
+        .toMatchObject({ ok: false, error: 'changed-since-review' });
+      expect(field.value).toBe('typed since');
+    });
+
+    it('offers nothing to approve on a restricted page, a stale snapshot or a removed control', async () => {
+      const { actor, snapshot, handle } = await approvedClick();
+      expect(actor.reviewTarget('another-snapshot', handle, 'click').ok).toBe(false);
+      button().remove();
+      expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click').ok).toBe(false);
+      vi.stubGlobal('location', new URL('https://school.brightspace.com/d2l/lms/quizzing/user/attempt/201'));
+      expect(actor.reviewTarget(snapshot.snapshotId, snapshot.elements[0]!.handle, 'click').ok).toBe(false);
+    });
+  });
 });

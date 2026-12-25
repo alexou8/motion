@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reviewedTargetSchema } from '../actor/contracts';
 import {
   actionTypeSchema,
   policyTierSchema,
@@ -55,6 +56,13 @@ export const approvalRequestSchema = z.object({
    * motivated adversary with write access to the approval store.
    */
   targetDigest: z.string().optional(),
+  /**
+   * The live control this approval is about, for actions on a page. The page is
+   * compared with it immediately before acting.
+   */
+  reviewed: reviewedTargetSchema.optional(),
+  /** Why the student is being asked again, when an earlier answer was voided. */
+  askedAgainBecause: z.string().max(500).optional(),
   /** The step's attempt number this approval was requested for. A retry gets a new attempt and therefore a new approval. */
   stepAttempt: z.number().int().nonnegative().optional(),
   status: approvalStatusSchema.default('pending'),
@@ -92,6 +100,15 @@ function fnv1a(input: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * A short digest of page contents, so an approval can tell that they changed
+ * without Motion storing them. Two passes and the length make an accidental
+ * match implausible; like {@link targetDigest} it is not a security MAC.
+ */
+export function contentDigest(text: string): string {
+  return `${fnv1a(text)}${fnv1a(`${text.length}:${Array.from(text).reverse().join('')}`)}-${text.length}`;
 }
 
 export interface TargetDigestInput {

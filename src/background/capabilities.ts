@@ -1,4 +1,4 @@
-import type { ActRequest, SnapshotResult } from '@/core/actor/contracts';
+import type { ActRequest, ReviewedTarget, ReviewTargetResult, SnapshotResult } from '@/core/actor/contracts';
 import { deriveRequirements, toRequirements } from '@/core/assist';
 import { ProviderError, type AIProvider, type TruncationReason } from '@/core/ai/types';
 import { buildLayeredPrompt } from '@/core/ai/prompt';
@@ -25,7 +25,7 @@ import type { StepCapability, StepContext, StepOutcome } from '@/core/workflows'
 import { ChromePreferencesStore } from '@/platform/ai/preferencesStore';
 import { HybridSecretStore } from '@/platform/ai/secrets';
 import { ChromeTabs, groupTitle, isOpenableUrl, type TabsCapability } from '@/platform/tabs';
-import { actInContentScript, askContentScript, snapshotContentScript } from './contentBridge';
+import { actInContentScript, askContentScript, reviewInContentScript, snapshotContentScript } from './contentBridge';
 import {
   providerBlockerFromError,
   assertCurrentProviderConsent,
@@ -44,7 +44,9 @@ export interface CapabilityServices {
   tabs: TabsCapability;
   askContent: (tabId: number) => Promise<PageContent | null>;
   snapshot: (tabId: number) => Promise<SnapshotResult | null>;
-  act: (tabId: number, request: ActRequest, consequentialCapability?: boolean, showOnPagePointer?: boolean) => Promise<{ ok: boolean; message?: string } | null>;
+  act: (tabId: number, request: ActRequest, consequentialCapability?: boolean, showOnPagePointer?: boolean, reviewed?: ReviewedTarget) => Promise<{ ok: boolean; message?: string; error?: string } | null>;
+  /** Reads the control an approval would be about. */
+  review: (tabId: number, target: { snapshotId: string; handle: string; request: ReviewedTarget['request'] }) => Promise<ReviewTargetResult | null>;
   resolveProvider: () => Promise<ProviderResolution>;
   now: () => Date;
 }
@@ -55,6 +57,7 @@ function defaults(tabs: TabsCapability): CapabilityServices {
     askContent: askContentScript,
     snapshot: snapshotContentScript,
     act: actInContentScript,
+    review: reviewInContentScript,
     resolveProvider: () =>
       resolveSessionProvider({
         preferencesStore: new ChromePreferencesStore(),
@@ -526,9 +529,37 @@ type ActorAction = Extract<
   | 'scroll-to'
   | 'focus-element'
 >;
+/** What the page will be asked to do for each action. */
+function requestFor(action: ActorAction, input: Input): ActRequest['type'] {
+  if (action === 'fill-form-field') return 'fill';
+  if (action === 'prepare-discussion-response' && typeof input['text'] === 'string') return 'fill';
+  if (action === 'select-option') return 'select';
+  if (action === 'toggle-control') return 'toggle';
+  if (action === 'scroll-to') return 'scrollTo';
+  if (action === 'focus-element') return 'focus';
+  return 'click';
+}
+
 function actorCapability(action: ActorAction, services: CapabilityServices): StepCapability {
   return {
     action,
+    async review({ workflow, step }) {
+      const request = requestFor(action, step.input);
+      if (request === 'scrollTo' || request === 'focus')
+        return { kind: 'blocked', reason: 'Motion does not ask approval to scroll or focus.' };
+      const tabId = requireTabId(step.input);
+      const db = await openDatabase();
+      const session = await sessionRepository(db).get(String(workflow.params['sessionId']));
+      if (!session || !workspaceHas(session, tabId))
+        return { kind: 'blocked', reason: 'Motion only acts inside this session\u2019s workspace.' };
+      const result = await services.review(tabId, {
+        snapshotId: requireString(step.input, 'snapshotId'),
+        handle: requireString(step.input, 'handle'),
+        request,
+      });
+      if (result?.ok) return { kind: 'target', target: result.target };
+      return { kind: 'blocked', reason: result?.message ?? 'Motion could not read the control it would ask you about. Reload the page and try again.' };
+    },
     async execute(context) {
       const tabId = requireTabId(context.step.input);
       const snapshotId = requireString(context.step.input, 'snapshotId');
@@ -587,7 +618,10 @@ function actorCapability(action: ActorAction, services: CapabilityServices): Ste
         request,
         tierOf(action) === 'fresh-confirmation' && Boolean(context.step.consumedApprovalId),
         showOnPagePointer,
+        ...(context.reviewed ? [context.reviewed] : []),
       );
+      if (result && !result.ok && result.error === 'changed-since-review')
+        return { kind: 'review-again', reason: result.message ?? 'The page changed after you approved this.' };
       if (!result?.ok)
         return {
           kind: 'blocked',
