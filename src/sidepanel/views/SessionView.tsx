@@ -688,7 +688,7 @@ function ApprovalItem({
           onDecline={() => decide(false)}
         >
           <AskedAgain reason={approval.askedAgainBecause} />
-          <p>Target: {approval.target}</p>
+          <p className="[overflow-wrap:anywhere]">Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
           <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
             {safePayload(approval.payload)}

@@ -96,6 +96,7 @@ try {
       await page.locator('#panel iframe').boundingBox(),
     ];
     check('Confirm is inside the panel', box.x + box.width <= frame.x + frame.width);
+    check('the whole target address is readable', await dialog.getByText(/^Target:/).evaluate((line) => line.scrollWidth <= line.clientWidth));
     check('nothing is submitted while Motion waits', (await shown().locator('#submission-result').innerText()) === '');
     await dialog.getByRole('button', { name: 'Decline' }).click();
     await dialog.waitFor({ state: 'hidden' });
