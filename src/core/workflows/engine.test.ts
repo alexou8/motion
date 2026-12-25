@@ -629,6 +629,27 @@ describe('fresh-confirmation approvals', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('a stored tier that contradicts the action cannot authorize it, and is asked again', async () => {
+    const { engine, approvals, execute } = freshEngine();
+    const created = await engine.create('submit-flow');
+    await engine.advance(created.id);
+    const approvalId = [...approvals.rows.keys()][0]!;
+    // As if the stored record were corrupted or edited to claim a weaker tier,
+    // which carries no mandatory expiry.
+    await approvals.save({ ...(await approvals.get(approvalId))!, tier: 'configurable' });
+
+    const after = await engine.decideApproval(approvalId, true);
+    expect(execute).not.toHaveBeenCalled();
+    expect(after?.status).toBe('awaiting-approval');
+    expect((await approvals.get(approvalId))?.status).toBe('expired');
+    const asked = [...approvals.rows.values()].find((row) => row.status === 'pending');
+    expect(asked?.tier).toBe('fresh-confirmation');
+
+    // The fresh, consistent request still works.
+    await engine.decideApproval(asked!.id, true);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('an approval for one payload cannot execute a different payload (digest mismatch re-asks)', async () => {
     const { engine, store, approvals, execute } = freshEngine();
     const created = await engine.create('submit-flow');

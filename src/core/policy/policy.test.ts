@@ -434,6 +434,63 @@ describe('restricted mode on a listing page', () => {
   });
 });
 
+describe('contradictory approval records', () => {
+  const approved = { status: 'approved', expiresAt: '2030-01-01T00:00:00.000Z' } as const;
+
+  it.each(['automatic', 'configurable', 'fresh-confirmation'] as const)(
+    'refuses a forbidden action whose record claims the %s tier',
+    (tier) => {
+      const result = isApprovalUsable(
+        approval({ ...approved, action: 'act-in-graded-quiz', risk: 'high', tier }),
+        NOW,
+      );
+      expect(result).toEqual({ usable: false, reason: 'This action is not something Motion performs.' });
+    },
+  );
+
+  it('cannot skip the mandatory expiry by claiming a configurable tier', () => {
+    const result = isApprovalUsable(
+      approval({ status: 'approved', action: 'submit-assignment', risk: 'high', tier: 'configurable', expiresAt: null }),
+      NOW,
+    );
+    expect(result.usable).toBe(false);
+  });
+
+  it.each([
+    ['submit-assignment', 'high', 'configurable'],
+    ['submit-assignment', 'high', 'forbidden'],
+    ['fill-form-field', 'medium', 'fresh-confirmation'],
+    ['fill-form-field', 'medium', 'automatic'],
+  ] as const)('refuses %s stored with tier mismatch (%s risk, %s)', (action, risk, tier) => {
+    const result = isApprovalUsable(approval({ ...approved, action, risk, tier }), NOW);
+    expect(result.usable).toBe(false);
+    if (!result.usable) expect(result.reason).toMatch(/does not match how Motion classifies/);
+  });
+
+  it('refuses a consequential action whose record understates its risk', () => {
+    expect(
+      isApprovalUsable(approval({ ...approved, action: 'submit-assignment', risk: 'low' }), NOW).usable,
+    ).toBe(false);
+  });
+
+  it('refuses the contradiction even when the digest and attempt still match', () => {
+    const record = approval({
+      ...approved, action: 'submit-assignment', risk: 'high', tier: 'configurable', targetDigest: 'abc', stepAttempt: 1,
+    });
+    expect(isApprovalUsable(record, NOW, { targetDigest: 'abc', stepAttempt: 1 }).usable).toBe(false);
+  });
+
+  it.each([
+    ['submit-assignment', 'high', 'fresh-confirmation'],
+    ['fill-form-field', 'medium', 'configurable'],
+    ['fill-form-field', 'medium', undefined],
+  ] as const)('accepts a consistent %s record', (action, risk, tier) => {
+    expect(
+      isApprovalUsable(approval({ ...approved, action, risk, ...(tier ? { tier } : {}) }), NOW).usable,
+    ).toBe(true);
+  });
+});
+
 describe('approval binding hardening', () => {
   const base = {
     id: 'a1', workflowId: 'w1', stepId: 's1', action: 'submit-assignment' as const, risk: 'high' as const,
