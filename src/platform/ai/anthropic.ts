@@ -99,11 +99,12 @@ export function supportsEffort(model: string): boolean {
 }
 
 function buildBody(req: GenerateRequest, model: string, stream: boolean) {
-  assertWithinRequestLimit(req);
+  const messages = req.messages.map((m) => ({ role: m.role, content: m.content }));
+  assertWithinRequestLimit([req.system, ...messages.map(({ content }) => content)]);
   return {
     model,
     system: req.system,
-    messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+    messages,
     max_tokens: req.maxOutputTokens ?? 4096,
     stream,
     ...(supportsEffort(model) ? { output_config: { effort: 'low' } } : {}),

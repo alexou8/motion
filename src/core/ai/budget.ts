@@ -6,6 +6,8 @@ import { ProviderError, type GenerateRequest } from './types';
  * trim to fit and the cloud adapters refuse anything that still does not.
  */
 export const MAX_REQUEST_CHARS = 24_000;
+/** What a caller may fill. The rest is for the line an adapter adds of its own. */
+export const MAX_PROMPT_CHARS = MAX_REQUEST_CHARS - 200;
 
 /** The conversation's share, so a long chat cannot crowd out what it is about. */
 export const MAX_HISTORY_CHARS = 8_000;
@@ -18,9 +20,12 @@ export function requestChars({ system, messages }: Pick<GenerateRequest, 'system
   return system.length + lengthOf(messages);
 }
 
-/** The last check before a request leaves for a cloud provider. */
-export function assertWithinRequestLimit(request: Pick<GenerateRequest, 'system' | 'messages'>): void {
-  if (requestChars(request) <= MAX_REQUEST_CHARS) return;
+/**
+ * The last check before a request leaves for a cloud provider. It is given
+ * every text in the finished body, so what an adapter adds counts as well.
+ */
+export function assertWithinRequestLimit(texts: readonly string[]): void {
+  if (texts.reduce((sum, text) => sum + text.length, 0) <= MAX_REQUEST_CHARS) return;
   throw new ProviderError(
     'bad-request',
     `This request is longer than the ${MAX_REQUEST_CHARS.toLocaleString('en-US')} characters Motion sends at once, so nothing was sent. Shorten your text or leave out a source.`,

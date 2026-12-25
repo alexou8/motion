@@ -1,4 +1,4 @@
-import { MAX_REQUEST_CHARS } from '../ai/budget';
+import { MAX_PROMPT_CHARS } from '../ai/budget';
 import { buildLayeredPrompt, type UntrustedItem } from '../ai/prompt';
 import { composeDraftPrompt, buildPrompt as buildComposePrompt, type ComposeInput } from '../assist/compose';
 import type { AgentSession } from '../session';
@@ -145,7 +145,7 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
 
 /** Builds the full four-section agent prompt for one turn. */
 export function buildAgentPrompt(input: BuildAgentPromptInput): string {
-  const maxChars = input.maxChars ?? MAX_REQUEST_CHARS;
+  const maxChars = input.maxChars ?? MAX_PROMPT_CHARS;
   const untrusted = buildUntrustedItems(input);
   const build = (items: UntrustedItem[]) => buildLayeredPrompt({
     systemPolicy: SYSTEM_POLICY,

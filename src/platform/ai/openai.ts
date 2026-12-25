@@ -88,7 +88,6 @@ const openAIIncompleteSchema = z.object({
 const openAIErrorSchema = z.object({ type: z.literal('error') });
 
 function buildBody(req: GenerateRequest, model: string, stream: boolean) {
-  assertWithinRequestLimit(req);
   // JSON mode requires an instruction in a system, user, or developer input
   // message. `instructions` is intentionally retained as the full Motion
   // policy, but is not an input item for that API validation.
@@ -99,6 +98,7 @@ function buildBody(req: GenerateRequest, model: string, stream: boolean) {
     }] : []),
     ...req.messages.map((m) => ({ role: m.role, content: m.content })),
   ];
+  assertWithinRequestLimit([req.system, ...input.map(({ content }) => content)]);
   return {
     model,
     instructions: req.system,

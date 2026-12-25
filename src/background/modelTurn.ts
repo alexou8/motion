@@ -1,5 +1,5 @@
 import { type TruncationReason, ProviderError } from '@/core/ai/types';
-import { MAX_REQUEST_CHARS, recentTurns, requestChars } from '@/core/ai/budget';
+import { MAX_PROMPT_CHARS, recentTurns, requestChars } from '@/core/ai/budget';
 import { buildAgentPrompt } from '@/core/agent/prompt';
 import { buildStepContext } from '@/core/agent/context';
 import { fallbackPlan } from '@/core/agent/fallback';
@@ -587,7 +587,7 @@ export async function runModelTurn(
     })));
     const prompt = buildAgentPrompt({ session: beforeStream, goalText: studentText, refs,
       stepContext: buildStepContext(beforeStream, prepared.notes),
-      maxChars: MAX_REQUEST_CHARS - requestChars({ system: '', messages }) });
+      maxChars: MAX_PROMPT_CHARS - requestChars({ system: '', messages }) });
     // A session turn is a structured plan, so a reply the provider flagged as
     // cut short, declined or incomplete is never committed even when the text
     // happens to parse: a plan missing its last steps would run as if whole.

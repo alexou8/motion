@@ -1,6 +1,6 @@
 import type { ActRequest, ReviewedTarget, ReviewTargetResult, SnapshotResult } from '@/core/actor/contracts';
 import { ProviderError, type AIProvider, type TruncationReason } from '@/core/ai/types';
-import { MAX_REQUEST_CHARS, fitPrompt } from '@/core/ai/budget';
+import { MAX_PROMPT_CHARS, fitPrompt } from '@/core/ai/budget';
 import { buildLayeredPrompt } from '@/core/ai/prompt';
 import { buildStepContext, type DraftCoverage } from '@/core/agent/context';
 import { validateDestination, type DestinationProvenance } from '@/core/agent/destination';
@@ -726,7 +726,7 @@ function providerCapability(
           ...material(currentSession, maxChars),
           { label: 'session metadata', text: `Title: ${currentSession.title}\nGoal: ${currentSession.goal}` },
         ],
-      }), MAX_REQUEST_CHARS - request.length);
+      }), MAX_PROMPT_CHARS - request.length);
       const resolved = await services.resolveProvider();
       if (resolved.kind === 'blocked') return { kind: 'blocked', reason: resolved.blocker.message };
       const requestKey = `workflow:${context.intentKey}`;

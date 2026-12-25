@@ -1,5 +1,5 @@
 import type { TruncationReason } from '@/core/ai/types';
-import { MAX_HISTORY_CHARS, MAX_REQUEST_CHARS, fitPrompt } from '@/core/ai/budget';
+import { MAX_HISTORY_CHARS, MAX_PROMPT_CHARS, fitPrompt } from '@/core/ai/budget';
 import type { Message } from '@/core/messaging';
 import {
   checklistSchema,
@@ -816,7 +816,7 @@ async function handleComposeDraft(message: Extract<Message, { type: 'compose-dra
     maxNoteChars,
   });
   const system = compose(0).instruction;
-  const prompt = fitPrompt((noteChars) => buildPrompt(compose(noteChars)), MAX_REQUEST_CHARS - system.length);
+  const prompt = fitPrompt((noteChars) => buildPrompt(compose(noteChars)), MAX_PROMPT_CHARS - system.length);
 
   let draft: string;
   let truncated: TruncationReason | null = null;
@@ -943,7 +943,7 @@ export async function handleAskAboutPage(
       history: message.history,
     });
     const system = compose(0).instruction;
-    const fitted = fitPrompt((historyChars) => buildPrompt(compose(historyChars)), MAX_REQUEST_CHARS - system.length);
+    const fitted = fitPrompt((historyChars) => buildPrompt(compose(historyChars)), MAX_PROMPT_CHARS - system.length);
     let truncated: TruncationReason | null = null;
     const answer = model
       ? await model.generate({ ...compose(MAX_HISTORY_CHARS), targetWords: 250 })
