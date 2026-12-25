@@ -16,7 +16,9 @@ import {
   deleteLocalDataSchema,
 } from '../core/messaging/sessionContracts';
 import {
+  addRequirementSchema,
   correctTaskSchema,
+  reviewRequirementSchema,
   resolveDeadlineSchema,
   scanAllCoursesSchema,
   setDeadlineDiscoveryOptInSchema,
@@ -55,6 +57,8 @@ export const motionCommandSchema = z.discriminatedUnion('type', [
     requirementId: z.string().min(1),
     done: z.boolean(),
   }),
+  reviewRequirementSchema,
+  addRequirementSchema,
   z.object({
     type: z.literal('compose-draft'),
     kind: z.enum(['outline', 'full-draft', 'section', 'discussion-reply', 'revision']),

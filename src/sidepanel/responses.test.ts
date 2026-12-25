@@ -58,6 +58,8 @@ const validResults = {
   },
   'review-draft': { review, summary: 'The draft covers the requirement.' },
   'toggle-requirement': { updated: true },
+  'review-requirement': { checklist: null },
+  'add-requirement': { checklist: null },
 } as const;
 
 describe('worker result validation', () => {

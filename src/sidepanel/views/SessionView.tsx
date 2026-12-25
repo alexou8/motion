@@ -187,30 +187,32 @@ function ConversationLog({
   // reads the finished turn once instead of re-announcing each partial chunk.
   return (
     <section aria-label="Conversation" className="grid gap-3">
-      <ol role="log" aria-live="polite" aria-busy={isStreaming} className="grid gap-3">
-        {session.conversation.map((entry) =>
-          entry.role === 'student' ? (
-            <li
-              key={entry.id}
-              className="ml-8 justify-self-end rounded bg-sunken px-3 py-2 text-sm text-ink whitespace-pre-wrap break-words"
-            >
-              <span className="sr-only">You: </span>
-              {entry.text}
-            </li>
-          ) : (
-            <li key={entry.id} className="text-sm text-ink whitespace-pre-wrap break-words">
+      <div role="log" aria-live="polite" aria-busy={isStreaming}>
+        <ol className="grid gap-3">
+          {session.conversation.map((entry) =>
+            entry.role === 'student' ? (
+              <li
+                key={entry.id}
+                className="ml-8 justify-self-end rounded bg-sunken px-3 py-2 text-sm text-ink whitespace-pre-wrap break-words"
+              >
+                <span className="sr-only">You: </span>
+                {entry.text}
+              </li>
+            ) : (
+              <li key={entry.id} className="text-sm text-ink whitespace-pre-wrap break-words">
+                <span className="sr-only">Motion: </span>
+                {entry.text}
+              </li>
+            ),
+          )}
+          {isStreaming ? (
+            <li className="text-sm text-ink whitespace-pre-wrap break-words">
               <span className="sr-only">Motion: </span>
-              {entry.text}
+              {liveReply || 'Motion is responding…'}
             </li>
-          ),
-        )}
-        {isStreaming ? (
-          <li className="text-sm text-ink whitespace-pre-wrap break-words">
-            <span className="sr-only">Motion: </span>
-            {liveReply || 'Motion is responding…'}
-          </li>
-        ) : null}
-      </ol>
+          ) : null}
+        </ol>
+      </div>
     </section>
   );
 }
@@ -450,9 +452,12 @@ function SourcesSection({
  */
 function ChecklistArtifact({
   checklistId,
+  revision,
   request,
 }: {
   checklistId: string;
+  /** Changes when the session does, because a new reading updates the checklist in place. */
+  revision: string;
   request: NonNullable<MotionBridge['request']>;
 }) {
   const [checklist, setChecklist] = useState<Checklist | null>(null);
@@ -468,7 +473,7 @@ function ChecklistArtifact({
     return () => {
       current = false;
     };
-  }, [checklistId, request]);
+  }, [checklistId, revision, request]);
 
   if (error)
     return (
@@ -483,7 +488,13 @@ function ChecklistArtifact({
       </p>
     );
 
-  const toggle = async (command: MotionCommand) => {
+  const change = async (command: MotionCommand) => {
+    if (command.type === 'review-requirement' || command.type === 'add-requirement') {
+      const saved = await request<{ checklist: Checklist | null }>(command);
+      if (saved.ok && saved.data?.checklist) setChecklist(saved.data.checklist);
+      else setError('Motion could not save that change.');
+      return;
+    }
     if (command.type !== 'toggle-requirement') return;
     const result = await request<{ updated: boolean }>(command);
     if (!result.ok || !result.data?.updated) {
@@ -502,7 +513,7 @@ function ChecklistArtifact({
     );
   };
 
-  return <ChecklistView embedded className="mt-2" checklist={checklist} send={toggle} />;
+  return <ChecklistView embedded className="mt-2" checklist={checklist} send={change} />;
 }
 
 function ArtifactsSection({
@@ -533,7 +544,7 @@ function ArtifactsSection({
               </summary>
               <p className="mt-2 text-xs text-ink-muted">Created {dateLabel(artifact.createdAt)}</p>
               {artifact.kind === 'checklist' && request ? (
-                <ChecklistArtifact checklistId={artifact.refId} request={request} />
+                <ChecklistArtifact checklistId={artifact.refId} revision={session.updatedAt} request={request} />
               ) : null}
             </details>
           </li>

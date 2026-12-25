@@ -1,11 +1,9 @@
 import type { ActRequest, ReviewedTarget, ReviewTargetResult, SnapshotResult } from '@/core/actor/contracts';
-import { deriveRequirements, toRequirements } from '@/core/assist';
 import { ProviderError, type AIProvider, type TruncationReason } from '@/core/ai/types';
 import { buildLayeredPrompt } from '@/core/ai/prompt';
 import { buildStepContext } from '@/core/agent/context';
 import { validateDestination, type DestinationProvenance } from '@/core/agent/destination';
 import {
-  checklistSchema,
   courseSchema,
   courseTaskSchema,
   noteSchema,
@@ -25,6 +23,7 @@ import type { StepCapability, StepContext, StepOutcome } from '@/core/workflows'
 import { ChromePreferencesStore } from '@/platform/ai/preferencesStore';
 import { HybridSecretStore } from '@/platform/ai/secrets';
 import { ChromeTabs, groupTitle, isOpenableUrl, type TabsCapability } from '@/platform/tabs';
+import { saveChecklist } from './checklists';
 import { actInContentScript, askContentScript, reviewInContentScript, snapshotContentScript } from './contentBridge';
 import {
   providerBlockerFromError,
@@ -805,53 +804,32 @@ function checklistCapability(services: CapabilityServices): StepCapability {
         return { kind: 'skipped', reason: 'Motion did not read a restricted assessment.' };
       if (page.kind === 'blocked') return page;
       const { content } = page;
-      const requirements = deriveRequirements(content.instructionBlocks);
-      if (requirements.length === 0)
-        return {
-          kind: 'skipped',
-          reason: 'Motion could not find stated requirements on this page.',
-        };
       const { value: session } = await sessionFor(context);
       if (!(await context.stillCurrent()))
         return { kind: 'skipped', reason: 'Stopped before saving the checklist.' };
       const now = services.now().toISOString();
-      const id = crypto.randomUUID();
-      const db = await openDatabase();
-      await new Repository(db, STORE.checklists, checklistSchema).put({
-        id,
+      const saved = await saveChecklist(content, {
         courseId: session.courseId ?? 'unassigned',
         taskId: session.taskId,
         title: `${content.title || 'Assignment'} checklist`,
-        items: toRequirements(
-          requirements,
-          {
-            url: content.url,
-            pageTitle: content.title,
-            pageType: content.pageType,
-            capturedAt: content.capturedAt,
-          },
-          () => crypto.randomUUID(),
-        ),
-        createdAt: now,
-        updatedAt: now,
+        now,
       });
+      if (!saved)
+        return {
+          kind: 'skipped',
+          reason: 'Motion could not find stated requirements on this page.',
+        };
+      const { id, title } = saved.checklist;
       await updateSession(context, (current) => ({
         ...current,
         updatedAt: now,
-        artifacts: [
-          ...current.artifacts,
-          {
-            id: crypto.randomUUID(),
-            kind: 'checklist',
-            refId: id,
-            title: `${content.title || 'Assignment'} checklist`,
-            createdAt: now,
-          },
-        ],
+        artifacts: current.artifacts.some(({ refId }) => refId === id)
+          ? current.artifacts
+          : [...current.artifacts, { id: crypto.randomUUID(), kind: 'checklist', refId: id, title, createdAt: now }],
       }));
       return {
         kind: 'done',
-        result: `Created a checklist with ${requirements.length} requirements.`,
+        result: saved.summary,
         sourcesVisited: [content.url],
       };
     },

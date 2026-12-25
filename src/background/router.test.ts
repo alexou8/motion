@@ -889,6 +889,47 @@ describe('building a checklist from assignment instructions', () => {
     const updated = await checklists.get(created.checklistId);
     expect(updated?.items.find((i) => i.id === first.id)?.done).toBe(true);
   });
+
+  it('keeps ticks and the student’s own items when the page is read again', async () => {
+    const page = (...lines: string[]) =>
+      stubContentScript({ content: { ...CONTENT, instructionBlocks: lines.map((text) => ({ kind: 'list-item', text })) } });
+    const build = () => handleMessage({ type: 'build-checklist', tabId: 7, taskId: null }) as Promise<{ checklistId: string }>;
+    page('Write between 900 and 1200 words.', 'Include a labelled sketch map.', 'Cite at least 3 sources in APA style.');
+    const { checklistId } = await build();
+    const checklists = new Repository(await openDatabase(), STORE.checklists, checklistSchema);
+    const [length, map] = (await checklists.get(checklistId))!.items;
+    for (const item of [length!, map!])
+      await handleMessage({ type: 'toggle-requirement', checklistId, requirementId: item.id, done: true });
+    await handleMessage({ type: 'add-requirement', checklistId, text: 'Ask a friend to proofread' });
+
+    page('Write between 1000 and 1500 words.', 'Include a labelled sketch map.', 'Upload one PDF file.');
+    expect((await build()).checklistId).toBe(checklistId);
+
+    expect((await checklists.all()).records).toHaveLength(1);
+    const { items } = (await checklists.get(checklistId))!;
+    expect(items.map(({ text, done, manual, change }) => [text, done, manual, change?.kind ?? null])).toEqual([
+      ['Write between 1000 and 1500 words.', true, false, 'reworded'],
+      ['Include a labelled sketch map.', true, false, null],
+      ['Cite at least 3 sources in APA style.', false, false, 'missing'],
+      ['Ask a friend to proofread', false, true, null],
+      ['Upload one PDF file.', false, false, 'new'],
+    ]);
+    expect(items[0]!.change?.previousText).toBe('Write between 900 and 1200 words.');
+
+    // An instruction still on the page cannot be removed; one the page dropped can.
+    const remove = (requirementId: string) =>
+      handleMessage({ type: 'review-requirement', checklistId, requirementId, decision: 'remove' });
+    expect(await remove(items[1]!.id)).toEqual({ checklist: null });
+    expect(await remove(items[2]!.id)).toMatchObject({ checklist: { items: { length: 4 } } });
+  });
+
+  it('keeps a separate checklist for another page', async () => {
+    stubContentScript({ content: CONTENT });
+    const first = (await handleMessage({ type: 'build-checklist', tabId: 7, taskId: null })) as { checklistId: string };
+    stubContentScript({ content: { ...CONTENT, url: `${CONTENT.url.replace(/([?&]db=)\d+/, '')}&db=999` } });
+    const second = (await handleMessage({ type: 'build-checklist', tabId: 7, taskId: null })) as { checklistId: string };
+    expect(second.checklistId).not.toBe(first.checklistId);
+  });
 });
 
 describe('reviewing a draft against a checklist', () => {

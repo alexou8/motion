@@ -167,3 +167,36 @@ it('offers a clear next action when the checklist is empty without inventing ite
   screen.getByRole('button', { name: 'Build from a different page' }).click();
   expect(commands).toEqual([{ type: 'build-checklist' }]);
 });
+
+it('flags what a new reading changed and lets the student settle it', async () => {
+  const user = userEvent.setup();
+  const { commands, send } = sendSpy();
+  const [first, second] = checklist.items;
+  const noticedAt = '2026-10-01T12:00:00.000Z';
+  render(
+    <ChecklistView
+      checklist={{
+        ...checklist,
+        items: [
+          { ...first!, done: true, change: { kind: 'reworded', previousText: 'The older wording.', noticedAt, reviewed: false } },
+          { ...second!, change: { kind: 'missing', previousText: null, noticedAt, reviewed: false } },
+          { ...second!, id: 'own', text: 'Proofread it', manual: true },
+        ],
+      }}
+      send={send}
+    />,
+  );
+
+  expect(screen.getByText(/changed after you ticked this/)).toHaveTextContent('The older wording.');
+  expect(screen.getByText('Added by you')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: `Got it for ${first!.text}` }));
+  await user.click(screen.getByRole('button', { name: `Remove ${second!.text}` }));
+  await user.type(screen.getByLabelText('Add your own item'), '  Book the lab{Enter}');
+
+  const target = { checklistId: checklist.id };
+  expect(commands).toEqual([
+    { type: 'review-requirement', ...target, requirementId: first!.id, decision: 'keep' },
+    { type: 'review-requirement', ...target, requirementId: second!.id, decision: 'remove' },
+    { type: 'add-requirement', ...target, text: 'Book the lab' },
+  ]);
+});

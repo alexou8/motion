@@ -144,6 +144,21 @@ export const toggleRequirementSchema = z.object({
   done: z.boolean(),
 });
 
+/** Settle what a new reading of the page changed on a checklist item. */
+export const reviewRequirementSchema = z.object({
+  type: z.literal('review-requirement'),
+  checklistId: z.string().min(1),
+  requirementId: z.string().min(1),
+  decision: z.enum(['keep', 'remove']),
+});
+
+/** Add an item the student wrote themselves. */
+export const addRequirementSchema = z.object({
+  type: z.literal('add-requirement'),
+  checklistId: z.string().min(1),
+  text: z.string().trim().min(1).max(320),
+});
+
 /**
  * Draft coursework for the student to review. The result is always stored as a
  * `generated` note block and always carries its label; there is no path that
@@ -220,6 +235,8 @@ export const messageSchema = z.discriminatedUnion('type', [
   buildChecklistSchema,
   reviewDraftSchema,
   toggleRequirementSchema,
+  reviewRequirementSchema,
+  addRequirementSchema,
   composeDraftSchema,
   modelStatusSchema,
   getChecklistSchema,
@@ -254,6 +271,8 @@ export const ALLOWED_SENDERS: Record<MessageType, readonly SenderRole[]> = {
   'build-checklist': ['extension-ui'],
   'review-draft': ['extension-ui'],
   'toggle-requirement': ['extension-ui'],
+  'review-requirement': ['extension-ui'],
+  'add-requirement': ['extension-ui'],
   'compose-draft': ['extension-ui'],
   'model-status': ['extension-ui'],
   'get-checklist': ['extension-ui'],

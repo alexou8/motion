@@ -93,6 +93,7 @@ jobs:
           npm run test:popup-presence
           npm run test:coursework
           npm run test:deadlines
+          npm run test:checklist
           npm run test:documents
 
       - name: Verify provider streaming, cancellation and recovery

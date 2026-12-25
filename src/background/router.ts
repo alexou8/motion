@@ -13,11 +13,9 @@ import {
   buildPrompt,
   composeChatPrompt,
   CHAT_LABEL,
-  deriveRequirements,
   GENERATED_LABEL,
   reviewDraft,
   summarize,
-  toRequirements,
   unsupportedClaims,
 } from '@/core/assist';
 import { applyReadings, dueFromStudent, ledgerOf, localZone, matchMentions, openReadingIds, resolveDeadline, type DeadlineResolution } from '@/core/deadlines';
@@ -39,6 +37,7 @@ import { sessionTitle } from '@/core/session';
 import { evaluateAssessmentContext } from '@/core/policy';
 import { withLock } from '@/platform/locks';
 import { ChromeTabs, groupTitle, type LiveTab, type TabsCapability } from '@/platform/tabs';
+import { addRequirement, reviewRequirement, saveChecklist, toggleRequirement } from './checklists';
 import { askContentScript, sendToContentScript } from './contentBridge';
 import { adoptWorkspaceTab, createOrReuseWorkspaceSession, handleSessionMessage } from './sessions';
 import { buildPanelState as buildAgentPanelState, discoveryBusy } from './panelState';
@@ -126,7 +125,11 @@ export async function handleMessage(message: Message, tabId?: number): Promise<u
     case 'review-draft':
       return handleReviewDraft(message);
     case 'toggle-requirement':
-      return handleToggleRequirement(message);
+      return { updated: (await toggleRequirement(message.checklistId, message.requirementId, message.done)) !== null };
+    case 'review-requirement':
+      return { checklist: await reviewRequirement(message.checklistId, message.requirementId, message.decision) };
+    case 'add-requirement':
+      return { checklist: await addRequirement(message.checklistId, message.text) };
     case 'compose-draft':
       return handleComposeDraft(message);
     case 'model-status':
@@ -715,8 +718,13 @@ async function handleBuildChecklist(
     };
   }
 
-  const derived = deriveRequirements(content.instructionBlocks);
-  if (derived.length === 0) {
+  const saved = await saveChecklist(content, {
+    courseId: (await courseForUrl(content.url))?.id ?? 'unassigned',
+    taskId: message.taskId,
+    title: content.title || 'Assignment requirements',
+    now: new Date().toISOString(),
+  });
+  if (!saved) {
     return {
       checklistId: null,
       items: 0,
@@ -725,31 +733,7 @@ async function handleBuildChecklist(
     };
   }
 
-  const now = new Date().toISOString();
-  const checklistId = crypto.randomUUID();
-  const db = await openDatabase();
-  const checklists = new Repository(db, STORE.checklists, checklistSchema);
-
-  await checklists.put({
-    id: checklistId,
-    courseId: (await courseForUrl(content.url))?.id ?? 'unassigned',
-    taskId: message.taskId,
-    title: content.title || 'Assignment requirements',
-    items: toRequirements(
-      derived,
-      {
-        url: content.url,
-        pageTitle: content.title,
-        pageType: content.pageType,
-        capturedAt: content.capturedAt,
-      },
-      () => crypto.randomUUID(),
-    ),
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  return { checklistId, items: derived.length };
+  return { checklistId: saved.checklist.id, items: saved.requirements };
 }
 
 /**
@@ -768,24 +752,6 @@ async function handleReviewDraft(
 
   const review = reviewDraft(message.draft, checklist.items);
   return { review, summary: summarize(review) };
-}
-
-async function handleToggleRequirement(
-  message: Extract<Message, { type: 'toggle-requirement' }>,
-): Promise<{ updated: boolean }> {
-  const db = await openDatabase();
-  const checklists = new Repository(db, STORE.checklists, checklistSchema);
-  const checklist = await checklists.get(message.checklistId);
-  if (!checklist) return { updated: false };
-
-  await checklists.put({
-    ...checklist,
-    items: checklist.items.map((item) =>
-      item.id === message.requirementId ? { ...item, done: message.done } : item,
-    ),
-    updatedAt: new Date().toISOString(),
-  });
-  return { updated: true };
 }
 
 /**

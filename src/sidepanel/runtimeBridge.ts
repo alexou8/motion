@@ -150,6 +150,9 @@ async function toWorkerMessage(
         requirementId: command.requirementId,
         done: command.done,
       };
+    case 'review-requirement':
+    case 'add-requirement':
+      return command;
     case 'compose-draft':
       return {
         type: 'compose-draft',
