@@ -1,6 +1,7 @@
 /** Hosts Motion's real background worker, unmodified. */
 import { hostBrowser } from './browser';
-import { installChromeApi, isolateDatabase } from './chromeApi';
+import { installChromeApi } from './chromeApi';
+import { isolateDatabase } from './runDatabase';
 
 const browser = hostBrowser();
 isolateDatabase(browser.runId);

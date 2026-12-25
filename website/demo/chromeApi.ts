@@ -225,33 +225,3 @@ export function installChromeApi(browser: DemoBrowser, kind: ContextKind, tabId?
   // Replaces the inert `chrome` object an ordinary Chrome page already has.
   Object.defineProperty(globalThis, 'chrome', { value: api, configurable: true, writable: true });
 }
-
-/**
- * Gives this demo run its own database, so a second tab or a restart never
- * sees earlier records. Databases left by finished runs are removed.
- */
-export function isolateDatabase(runId: string): void {
-  const real = globalThis.indexedDB;
-  const prefix = 'motion-demo-';
-  const nameFor = (name: string) => `${prefix}${runId}-${name}`;
-  const DAY_MS = 24 * 60 * 60 * 1000;
-  void real
-    .databases?.()
-    .then((databases) => {
-      for (const { name } of databases) {
-        if (!name?.startsWith(prefix)) continue;
-        const startedAt = Number.parseInt(name.slice(prefix.length).split('-')[0] ?? '', 36);
-        if (Date.now() - startedAt > DAY_MS) real.deleteDatabase(name);
-      }
-    })
-    .catch(() => undefined);
-  Object.defineProperty(globalThis, 'indexedDB', {
-    configurable: true,
-    value: {
-      open: (name: string, version?: number) => real.open(nameFor(name), version),
-      deleteDatabase: (name: string) => real.deleteDatabase(nameFor(name)),
-      cmp: (first: unknown, second: unknown) => real.cmp(first, second),
-      databases: () => real.databases(),
-    },
-  });
-}
