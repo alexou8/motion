@@ -237,6 +237,7 @@ export function App({ bridge, now: fixedNow, className }: AppProps) {
                 state={state}
                 session={state.activeSession}
                 send={send}
+                request={bridge.request}
                 onBack={() => openSession(null)}
                 now={now}
               />

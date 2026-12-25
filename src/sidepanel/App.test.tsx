@@ -264,9 +264,33 @@ describe('Home', () => {
     expect(screen.getByText('Source text: Thursday, maybe at noon')).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /Synthetic assignments.*lms\.example\.test/ }),
-    ).toHaveAttribute('href', task.provenance.sourceUrl);
+    ).toHaveAttribute(
+      'href',
+      `${task.provenance.sourceUrl}#:~:text=Thursday%2C%20maybe%20at%20noon`,
+    );
     expect(screen.getByText('CP363 · Assignment 2')).toBeInTheDocument();
     expect(screen.getByText('Needs you · 1')).toBeInTheDocument();
+  });
+
+  it('shows the page wording and parser confidence behind a deadline on demand', async () => {
+    const user = userEvent.setup();
+    const certain: CourseTask = {
+      ...task,
+      due: {
+        iso: '2026-09-18T03:59:00.000Z',
+        raw: 'Due on Sep 17, 2026 11:59 PM EDT',
+        zoneEvidence: 'explicit',
+        timeAssumed: false,
+        confidence: 'high',
+        lastObservedAt: NOW.toISOString(),
+      },
+    };
+    render(<App bridge={bridgeFor(state({ tasks: [certain] }))} now={NOW} />);
+    expect(screen.getByText('1 deadline in TEST 101, read just now')).toBeInTheDocument();
+    await user.click(screen.getByText('How Motion read this date'));
+    expect(screen.getByText('“Due on Sep 17, 2026 11:59 PM EDT”')).toBeVisible();
+    expect(screen.getByText('High: the page stated the date, time and zone')).toBeVisible();
+    expect(screen.getByText('just now from lms.example.test')).toBeVisible();
   });
 
   it('renders a moved date with visible and accessible text', () => {
@@ -388,7 +412,7 @@ describe('Home', () => {
     );
     await user.selectOptions(screen.getByLabelText('Filter by course'), otherCourse.id);
     expect(screen.queryByText(task.title)).not.toBeInTheDocument();
-    expect(screen.getByText('1 deadline across 1 course')).toBeInTheDocument();
+    expect(screen.getByText(/^1 deadline in /)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Week$/ }));
     expect(screen.getByText('Synthetic final project')).toBeInTheDocument();
     expect(screen.queryByText(task.title)).not.toBeInTheDocument();
@@ -900,6 +924,80 @@ describe('session blockers', () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe('checklist artifact', () => {
+  const requirement = {
+    id: 'requirement-1',
+    text: 'Cite at least three sources.',
+    done: false,
+    manual: false,
+    provenance: { ...task.provenance, strategy: 'requirement:constraint' },
+  };
+  const checklist = {
+    id: 'checklist-1',
+    courseId: course.id,
+    taskId: task.id,
+    title: 'Assignment 2 checklist',
+    items: [requirement],
+    createdAt: NOW.toISOString(),
+    updatedAt: NOW.toISOString(),
+  };
+
+  function renderWith(request: NonNullable<MotionBridge['request']>) {
+    render(
+      <App
+        bridge={{ ...bridgeFor(state({ activeSession: session, tasks: [task] })), request }}
+        now={NOW}
+      />,
+    );
+  }
+
+  it('opens the saved checklist, links each item to its sentence and saves a tick', async () => {
+    const user = userEvent.setup();
+    const commands: MotionCommand[] = [];
+    renderWith((async (command: MotionCommand) => {
+      commands.push(command);
+      return { ok: true, data: command.type === 'get-checklist' ? checklist : { updated: true } };
+    }) as NonNullable<MotionBridge['request']>);
+
+    const item = await screen.findByLabelText(requirement.text);
+    expect(screen.getByRole('link', { name: /Find in Synthetic assignments/ })).toHaveAttribute(
+      'href',
+      `${task.provenance.sourceUrl}#:~:text=Cite%20at%20least%20three%20sources.`,
+    );
+    await user.click(item);
+    await waitFor(() => expect(item).toBeChecked());
+    expect(commands).toEqual([
+      { type: 'get-checklist', checklistId: 'checklist-1' },
+      {
+        type: 'toggle-requirement',
+        checklistId: 'checklist-1',
+        requirementId: 'requirement-1',
+        done: true,
+      },
+    ]);
+  });
+
+  it('says so when the checklist is gone', async () => {
+    renderWith(async () => ({ ok: false, code: 'invalid-response', message: 'missing' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not open this checklist/);
+  });
+});
+
+it('asks for a fresh confirmation even when the stored tier claims less', async () => {
+  const user = userEvent.setup();
+  render(
+    <App
+      bridge={bridgeFor(
+        state({ activeSession: session, approvals: [{ ...approval, tier: 'configurable' }] }),
+      )}
+      now={NOW}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: 'Allow once' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Review' }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
 describe('approval decline', () => {

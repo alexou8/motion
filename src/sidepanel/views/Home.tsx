@@ -106,6 +106,53 @@ function needsReviewReason(task: CourseTask): string {
   return 'Motion is not confident in this date.';
 }
 
+const CONFIDENCE_LABELS: Record<CourseTask['due']['confidence'], string> = {
+  confirmed: 'Confirmed by you',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+};
+
+function confidenceReason(due: CourseTask['due']): string {
+  if (due.confidence === 'confirmed') return 'you set or checked this date';
+  if (due.iso === null) return 'no date could be parsed';
+  if (due.timeAssumed) return 'the page gave no time';
+  if (due.zoneEvidence === 'assumed-local') return 'the page gave no time zone';
+  if (due.confidence === 'high') return 'the page stated the date, time and zone';
+  return 'the wording was ambiguous';
+}
+
+/** The receipt behind a date: what the page said, and how sure the parser was. */
+function DateReceipt({ task, now }: { task: CourseTask; now: Date }) {
+  const { due, provenance } = task;
+  return (
+    <details className="mt-1 text-xs text-ink-muted">
+      <summary className="min-h-6 cursor-pointer content-center">How Motion read this date</summary>
+      <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l-2 border-edge pl-3">
+        <dt>Page said</dt>
+        <dd className="text-ink text-pretty break-words">{due.raw ? `“${due.raw}”` : 'No date text'}</dd>
+        <dt>Confidence</dt>
+        <dd className="text-ink text-pretty">
+          {CONFIDENCE_LABELS[due.confidence]}: {confidenceReason(due)}
+        </dd>
+        <dt>Read</dt>
+        <dd className="text-ink">
+          {relativeUpdatedAt(due.lastObservedAt ?? provenance.capturedAt, now)} from{' '}
+          {sourceHost(provenance.sourceUrl)}
+        </dd>
+      </dl>
+    </details>
+  );
+}
+
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'an unknown page';
+  }
+}
+
 function DeadlineItem({
   task,
   bucket,
@@ -171,7 +218,9 @@ function DeadlineItem({
         className="mt-2"
         href={task.provenance.sourceUrl}
         pageTitle={task.provenance.pageTitle}
+        quote={task.due.raw}
       />
+      <DateReceipt task={task} now={now} />
     </TrackItem>
   );
 }
@@ -194,10 +243,9 @@ function DeadlineSummary({
   now: Date;
 }) {
   if (tasks.length === 0) return null;
-  const counts = new Map<string, number>();
-  for (const task of tasks) counts.set(task.courseId, (counts.get(task.courseId) ?? 0) + 1);
+  const courseIds = new Set(tasks.map((task) => task.courseId));
   const knownCourses = state.course ? [...state.courses, state.course] : state.courses;
-  const names = new Map(knownCourses.map((course) => [course.id, course.code ?? course.name]));
+  const only = courseIds.size === 1 ? knownCourses.find((course) => courseIds.has(course.id)) : null;
   const observedAt = tasks
     .map((task) => task.due.lastObservedAt)
     .filter((value): value is string => !!value)
@@ -205,20 +253,13 @@ function DeadlineSummary({
     .at(-1);
   const updated = observedAt ? relativeUpdatedAt(observedAt, now) : null;
   return (
-    <div className="grid gap-1 text-sm text-ink-muted">
-      <p>
-        {tasks.length} {tasks.length === 1 ? 'deadline' : 'deadlines'} across {counts.size}{' '}
-        {counts.size === 1 ? 'course' : 'courses'}
-      </p>
-      <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="Deadline count by course">
-        {[...counts.entries()].map(([courseId, count]) => (
-          <li key={courseId}>
-            {names.get(courseId) ?? 'Unknown course'} · {count}
-          </li>
-        ))}
-      </ul>
-      {updated ? <p className="text-xs">Latest deadline read {updated}</p> : null}
-    </div>
+    <p className="text-sm text-ink-muted">
+      {tasks.length} {tasks.length === 1 ? 'deadline' : 'deadlines'}{' '}
+      {courseIds.size === 1
+        ? `in ${only?.code ?? only?.name ?? 'one course'}`
+        : `across ${courseIds.size} courses`}
+      {updated ? `, read ${updated}` : ''}
+    </p>
   );
 }
 
@@ -418,16 +459,19 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
             <option value="">All courses</option>
             {courseIds.map((id) => (
               <option key={id} value={id}>
-                {knownCourses.get(id)?.code ?? knownCourses.get(id)?.name ?? 'Unknown course'}
+                {knownCourses.get(id)?.code ?? knownCourses.get(id)?.name ?? 'Unknown course'} (
+                {activeTasks.filter((task) => task.courseId === id).length})
               </option>
             ))}
           </select>
         </label>
       ) : null}
-      <DeadlineSummary state={state} tasks={visibleTasks} now={now} />
-      <p className="text-xs text-ink-muted">
-        Dates shown in {timeZone}. Check Brightspace before submitting.
-      </p>
+      <div className="grid gap-1">
+        <DeadlineSummary state={state} tasks={visibleTasks} now={now} />
+        <p className="text-xs text-ink-muted">
+          Dates shown in {timeZone}. Check Brightspace before submitting.
+        </p>
+      </div>
       {state.connection !== 'supported' ? (
         <p className="text-xs text-attention" role="status">
           Saved deadlines · Open a signed-in course page to check for changes.
