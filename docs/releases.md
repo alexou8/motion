@@ -30,7 +30,8 @@ A failed refresh leaves a draft until a successful rerun or later main build.
 `validate.yml` is shared by branch builds, pull requests, main builds and tagged
 releases. It runs locked installation, type checking, unit tests, release integrity
 tests, native companion tests, linting, production building, Chromium extension,
-agent, launcher and coursework checks, and provider streaming/recovery checks.
+agent, approval, launcher, deadline, checklist, document and coursework checks,
+the site demo, and provider streaming/recovery checks.
 It packages the production build only after those checks pass.
 
 Release preparation additionally checks:
@@ -60,10 +61,12 @@ SHAs; Dependabot proposes reviewed weekly updates to those pins.
 
 1. Choose a three-part Chrome-compatible version. Update `package.json`, the
    root version entries in `package-lock.json`, and `src/manifest.config.ts`
-   together. Update release documentation and the roadmap with actual evidence.
+   together. Move the changes under a heading for that version in
+   [CHANGELOG.md](../CHANGELOG.md), and update release documentation and the
+   roadmap with actual evidence.
 2. Open and merge a reviewed pull request after the shared gate passes.
-3. Tag the intended commit, for example `git tag -a v0.1.2 <commit> -m "Release 0.1.2"`,
-   then push that specific tag with `git push origin v0.1.2`.
+3. Tag the intended commit, for example `git tag -a v0.2.0 <commit> -m "Release 0.2.0"`,
+   then push that specific tag with `git push origin v0.2.0`.
 4. The **Release** workflow revalidates the tagged source, checks that the remote
    tag still resolves to that commit, creates a draft, uploads both ZIPs,
    `motion-release.json` and `SHA256SUMS`, then publishes it with generated notes.

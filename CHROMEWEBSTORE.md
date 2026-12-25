@@ -118,6 +118,7 @@ Published and verified without authentication on 2026-10-04. The public `privacy
 
 | Version | Date       | Changes                                                                                                                                                                              | Status                     |
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------- |
+| 0.2.0   | Not released | Dates compared across course pages, with conflicts and moves shown beside their wording; checklists that keep up with their page; approvals tied to what a form sends; see [CHANGELOG.md](CHANGELOG.md) | Prepared; not tagged or uploaded |
 | 0.1.2   | 2026-10-04 | Rising M mark; complete deadline views and cached coursework; cloud consent and cancellation fixes; provider-only optional hosts; package/license validation; listing assets and public privacy policy | Published to the Chrome Web Store |
 | 0.1.1   | 2026-09-11 | Fixes from a live MyLearningSpace run: list extraction, the assessment-restriction scope, and the panel's connection state                                             | Tagged release (`v0.1.1`)  |
 | 0.1.0   | 2026-09-07 | Initial draft listing and service-worker packaging                                                                                                                                   | Draft                      |
@@ -126,13 +127,13 @@ Published and verified without authentication on 2026-10-04. The public `privacy
 
 Required local checks: `npm run typecheck`, `npm test`, `npm run lint`, `npm run build`, `npm run test:package`, `npm run test:extension`. `npm run package` refuses development/test permission sets, missing or wrongly sized icons, source maps, fixture files, unsafe code patterns, web-accessible extension UI, and missing bundled licenses. Static checks supplement browser testing and do not guarantee store approval.
 
-Upload `motion-extension-0.1.2.zip` as-is; `manifest.json` is at the archive root. Upload the two 1280×800 screenshots, 128px icon, and 440×280 promotional tile separately. Store graphics and policy source are excluded from the extension package.
+Upload `motion-extension-0.2.0.zip` as-is; `manifest.json` is at the archive root. Upload the two 1280×800 screenshots, 128px icon, and 440×280 promotional tile separately. Store graphics and policy source are excluded from the extension package.
 
 Before submission:
 
 - Enter the verified public privacy-policy URL above in the dashboard.
 - Complete Chrome Web Store developer account registration/verification and any required dashboard contact/distribution fields.
-- Confirm 0.1.2 exceeds any version already uploaded for the same store item. This release increments the existing GitHub version 0.1.1.
+- Confirm 0.2.0 exceeds any version already uploaded for the same store item. This release increments the existing GitHub version 0.1.2.
 - Complete the disclosure and permission fields using the text above, including optional cloud behavior.
 - Supply the reviewer instructions below and the prepared demonstration recording through the dashboard's reviewer channel. If authenticated access is requested, supply permitted access to a synthetic course. No reviewer account or private credentials are included in this repository.
 - Run the current live MyLearningSpace checklist in `docs/MANUAL-TESTING.md`. Synthetic browser tests prove package integration, not current institution markup or all remote course-action flows.

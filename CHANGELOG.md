@@ -1,0 +1,53 @@
+# Changelog
+
+What changed for students and maintainers. Versions follow `package.json`.
+Releases before 0.2.0 are described on the
+[releases page](https://github.com/alexou8/motion/releases).
+
+## 0.2.0 (not released)
+
+### Deadlines
+
+- Motion keeps the dates it reads on assignment pages, the calendar,
+  announcements and course text apart, and compares them. Pages that disagree
+  are shown side by side with their wording and how far apart they are.
+- When a page changes its date, the old one stays beside the new one, with the
+  time Motion noticed.
+- You choose a source or set the date yourself. The choice survives reading the
+  pages again, and a new date from the course is raised instead of hidden.
+- "Not submitted" and "0 submissions" no longer mark work as handed in.
+
+### Checklists
+
+- Reading a page again keeps your ticks and your own items, and flags
+  instructions that were added, reworded or removed.
+- Items link to the sentence they came from.
+
+### Safety
+
+- An approval covers one control and exactly what it would send. If the page
+  changes either, Motion asks again. The question lists every answer the form
+  holds and counts what the page keeps hidden.
+- Motion stands back when any frame in a page looks like a graded attempt.
+- A tab becomes yours as soon as you navigate it away from what Motion opened.
+- A request to a cloud model stays within the stated 24,000 characters,
+  including text Motion adds.
+
+### Project
+
+- A [live demo](https://alexou8.github.io/motion/) runs the extension's own code
+  on a made-up course.
+- `npm run test:approvals`, `test:deadlines` and `test:checklist` run in Chromium.
+- MIT licence file, and a declared range of supported Node versions.
+
+### Upgrading
+
+Local data moves from schema 4 to 5 the first time this version opens it. Old
+dates and completions are kept. A completion with no evidence behind it is put
+to you to confirm. Going back to 0.1.x afterwards is not supported, because it
+cannot open the newer database.
+
+### Limits
+
+The comparison has been tested on synthetic courses only. Dates inside PDFs and
+slides are not compared.
