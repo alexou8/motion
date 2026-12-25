@@ -31,12 +31,12 @@ h1, h2 { font-family: var(--font-serif); font-weight: 500; line-height: 1.2; tex
 .step-state { margin-left: auto; color: var(--color-done); font-size: 0.875rem; font-weight: 500; }
 .step-body { padding-bottom: 1.25rem; }
 .step-body p { margin: 0 0 0.875rem; font-size: 0.9375rem; text-wrap: pretty; }
-.step-run, .restart { min-height: 2.75rem; border-radius: var(--radius-sm); font: inherit; cursor: pointer; }
+.step-run, .restart, .all-steps { min-height: 2.75rem; border-radius: var(--radius-sm); font: inherit; cursor: pointer; }
 .step-run { width: 100%; padding: 0.5rem 1rem; border: 0; background: var(--color-signal); color: var(--color-on-signal); font-weight: 600; }
 .next { display: none; }
 .step-run:disabled { opacity: 0.6; cursor: progress; }
 .status { min-height: 4.5rem; margin: 1rem 0 0.5rem; font-size: 0.9375rem; }
-.restart { padding: 0; border: 0; background: none; color: var(--color-signal); text-decoration: underline; text-underline-offset: 0.2em; }
+.restart, .all-steps { padding: 0; border: 0; background: none; color: var(--color-signal); text-decoration: underline; text-underline-offset: 0.2em; }
 
 .window { overflow: hidden; border: 1px solid var(--color-edge); border-radius: var(--radius-md); background: var(--color-surface); }
 .chrome { background: var(--color-surface-sunken); border-bottom: 1px solid var(--color-rule); }
@@ -71,6 +71,8 @@ footer { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; padding-block: 2rem; 
 footer p { flex: 1 1 20rem; margin: 0; }
 .missing { padding-block: 6rem; }
 
+.all-steps { display: none; }
+
 @media (max-width: 76rem) {
   /* The guide's result and next step follow the window instead of preceding it. */
   .demo { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
@@ -82,6 +84,9 @@ footer p { flex: 1 1 20rem; margin: 0; }
   .next:not([hidden]) { display: block; }
 }
 @media (max-width: 52rem) {
+  /* One step at a time, so the panel starts right below the action that drives it. */
+  #steps:not(.is-open):has(.is-current) > .step:not(.is-current) { display: none; }
+  .all-steps { display: block; justify-self: start; }
   .top, main, footer { padding-inline: 1rem; }
   .intro, .facts { grid-template-columns: minmax(0, 1fr); }
   .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 17rem 34rem; height: auto; }

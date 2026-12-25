@@ -51,6 +51,8 @@ try {
     const { context, page, panel, problems, requests, step, run, shown } = await open({
       viewport: { width: 1440, height: 1000 },
     });
+    check('the page leads with what Motion notices', /contradicts itself or a deadline moves/.test(await page.locator('h1').innerText()) && (await page.title()).includes('contradicts itself'));
+    check('a wide page shows every step', (await page.locator('#steps > li:visible').count()) === 6);
     check('nothing is ticked before it happens', (await page.locator('.is-done').count()) === 0);
     const started = Date.now();
 
@@ -88,7 +90,8 @@ try {
 
     await run(4);
     const dialog = panel.getByRole('dialog');
-    check('submitting stops at an approval', /Submit assignment/.test(await dialog.innerText()));
+    check('submitting stops at an approval', /Submit the assignment/.test(await dialog.innerText()));
+    check('the approval names the button and shows what the form holds now', /Target: “Submit”/.test(await dialog.innerText()) && /^comments\s+Empty$/m.test(await dialog.getByRole('region', { name: 'What it sends' }).innerText()));
     check('the approval names the exact page', /folder_submit_files\.d2l\?ou=101&db=11/.test(await dialog.innerText()));
     check('assistant replies are labelled as scripted', await panel.getByText(/Scripted demo reply \(no AI is running\)/).first().isVisible());
     const [box, frame] = [
@@ -121,6 +124,27 @@ try {
     await panel.getByRole('button', { name: 'Read this page' }).waitFor();
     check('a restart forgets everything', (await panel.getByText('Site Survey Report').count()) === 0);
     check('a restart only reloads the site’s own files', requests.slice(count).every((url) => url.startsWith(site.url)));
+
+    // Two runs from days ago: one still open somewhere, which holds its lock, and one finished.
+    const [open_, finished] = await page.evaluate(async () => {
+      const started = (Date.now() - 3 * 86_400_000).toString(36);
+      const runs = [`${started}-aaaaaaaa`, `${started}-bbbbbbbb`];
+      for (const run of runs)
+        await new Promise((resolve) => {
+          const request = indexedDB.open(`motion-demo-${run}-motion`);
+          request.onsuccess = () => resolve(request.result.close());
+        });
+      await new Promise((resolve) => {
+        void navigator.locks.request(`motion-demo-run-${runs[0]}`, () => (resolve(), new Promise(() => {})));
+      });
+      return runs.map((run) => `motion-demo-${run}-motion`);
+    });
+    const second = await context.newPage();
+    await second.goto(site.url);
+    await second.waitForFunction(async (name) => !(await indexedDB.databases()).some((entry) => entry.name === name), finished);
+    const left = await second.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name));
+    check('a new run removes a finished run’s data and leaves an open one alone', left.includes(open_));
+    await second.close();
     assert.deepEqual(problems, []);
     check('no page errors or policy violations', problems.length === 0);
     await context.close();
@@ -134,6 +158,14 @@ try {
     });
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check('390px has no sideways scroll', (await overflow()) <= 0);
+    const visibleSteps = () => page.locator('#steps > li:visible').count();
+    check('390px starts with the first step alone', (await visibleSteps()) === 1);
+    await page.locator('#all-steps').click();
+    check('the other steps are one press away', (await visibleSteps()) === 6);
+    await page.locator('#all-steps').click();
+    const bottomOf = (selector) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().bottom);
+    const topOf = (selector) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
+    check('390px puts the running window right below the first action', (await topOf('.window')) - (await bottomOf('.is-current .step-run')) < 120);
     await run(0);
     for (const _ of [1, 2, 3, 4, 5]) {
       await page.locator('#next').click();

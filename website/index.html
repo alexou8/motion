@@ -3,9 +3,12 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Motion is a Chrome extension for Brightspace course pages. Try its side panel on a made-up course, with nothing to install." />
+    <meta name="description" content="Motion is a Chrome side panel for Brightspace that tells you when your course contradicts itself or a deadline moves, and shows the evidence. Try it on a made-up course, with nothing to install." />
     <meta name="color-scheme" content="light dark" />
-    <title>Motion: coursework help that shows its sources</title>
+    <title>Motion: know when your course contradicts itself or a deadline moves</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Motion: know when your course contradicts itself or a deadline moves" />
+    <meta property="og:description" content="Motion is a Chrome side panel for Brightspace that tells you when your course contradicts itself or a deadline moves, and shows the evidence. Try it on a made-up course, with nothing to install." />
     <link rel="icon" type="image/svg+xml" href="../src/assets/brand/motion-mark.svg" />
   </head>
   <body>
@@ -21,14 +24,15 @@
 
     <main>
       <section class="intro">
-        <h1>Coursework help that shows its sources and asks before it acts</h1>
-        <p>Motion is a Chrome extension for Brightspace course pages. This is its real side panel, running in your browser on a made-up course. There is nothing to install.</p>
+        <h1>Know when your course contradicts itself or a deadline moves</h1>
+        <p>Motion is a Chrome side panel for Brightspace. It compares the dates your course pages give, shows you the evidence, and asks before it acts. This is the real panel, running in your browser on a made-up course. There is nothing to install.</p>
       </section>
 
       <section id="demo" class="demo" aria-label="Interactive demo" tabindex="-1">
         <div class="guide">
           <h2>Things to try</h2>
           <ol id="steps"></ol>
+          <button id="all-steps" class="all-steps" type="button" aria-expanded="false" aria-controls="steps"></button>
           <p id="status" class="status" role="status"></p>
           <button id="next" class="step-run next" type="button"></button>
           <button id="restart" class="restart" type="button">Restart the demo</button>

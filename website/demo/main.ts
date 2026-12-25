@@ -211,7 +211,17 @@ function render(): void {
   }, 0);
 }
 
+/** Narrow screens show the current step alone; this brings back the rest. */
+function showAllSteps(open: boolean): void {
+  const toggle = get('all-steps');
+  get('steps').classList.toggle('is-open', open);
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.textContent = open ? 'Show only this step' : `Show all ${SCENES.length} steps`;
+}
+
 buildGuide();
+showAllSteps(false);
+get('all-steps').addEventListener('click', () => showAllSteps(!get('steps').classList.contains('is-open')));
 get('restart').addEventListener('click', start);
 get('next').addEventListener('click', () => {
   const scene = upNext();
