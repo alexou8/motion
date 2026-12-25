@@ -422,7 +422,7 @@ async function handleExtraction(
  * student through the panel, so none are accepted from an extraction.
  */
 function asObserved(task: CourseTask): CourseTask {
-  const { deadlineReadings: _readings, deadlineDecision: _decision, deadlineMoveSeenAt: _seen, statusReview: _review, ...observed } = task;
+  const { deadlineReadings: _readings, deadlineDecision: _decision, deadlineMoveSeenAt: _seen, undatedDue: _undated, statusReview: _review, ...observed } = task;
   return {
     ...observed,
     ...(task.statusEvidence ? { statusEvidence: task.statusEvidence.filter((entry) => entry.source !== 'student') } : {}),

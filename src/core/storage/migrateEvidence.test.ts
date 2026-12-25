@@ -4,6 +4,7 @@ import { deleteDatabase, openDatabase, putRecord } from './db';
 import { Repository } from './repository';
 import { DB_VERSION, STORE } from './schema';
 import { upsertExtractedTask } from './repositories';
+import { resolveDeadline } from '../deadlines';
 import { planReminders } from '../reminders/planner';
 import { DEFAULT_REMINDER_PREFERENCES } from '../reminders/preferences';
 
@@ -89,6 +90,23 @@ describe('schema v5 migration from v4 records', () => {
     expect(tasks.get('moved')?.due.iso).toBe(DUE);
     expect(tasks.get('moved')?.deadlineReadings?.map((entry) => entry.due.iso)).toEqual(['2026-10-08T03:59:00.000Z', DUE]);
     expect(tasks.get('undated')?.deadlineReadings).toEqual([]);
+    db.close();
+  });
+
+  it('imports a replaced date as history, and what an undated row said before it was corrected', async () => {
+    const { db, tasks } = await upgrade([
+      v4Row('elsewhere', {
+        dueHistory: [{ iso: '2026-10-08T03:59:00.000Z', raw: 'Due Oct 7', observedAt: AT, provenance }],
+        provenance: { ...provenance, pageType: 'calendar' },
+      }),
+      v4Row('filled-in', {
+        due: { iso: DUE, raw: 'Due in week 6', zoneEvidence: 'none', timeAssumed: false, confidence: 'confirmed' }, studentEdited: true,
+        corrections: [{ field: 'due.iso', originalValue: null, correctedValue: DUE, correctedAt: LATER }],
+      }),
+    ]);
+    expect(tasks.get('elsewhere')?.deadlineReadings?.map((entry) => entry.supersededAt === null)).toEqual([false, true]);
+    const undone = resolveDeadline(tasks.get('filled-in')!, { kind: 'reopen' }, { now: new Date(LATER), timeZone: 'America/Toronto' });
+    expect(undone?.due).toMatchObject({ iso: null, raw: 'Due in week 6' });
     db.close();
   });
 

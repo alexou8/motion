@@ -309,6 +309,43 @@ describe('the student decides', () => {
     expect(task.dueConflict?.observed.iso).toBe('2026-10-13T03:59:00.000Z');
   });
 
+  it('uses a correction that is only an hour or two from what the page says', () => {
+    // The page names no zone and the student's date does, which between two
+    // course sources would look like one deadline written in two zones.
+    let task = correct(visits(read('assignment-page', 'Due Oct 16, 2026 5:00 PM', SEP_1)), '2026-10-16T22:00:00.000Z', SEP_5);
+    expect(reconcileDeadline(task, at(SEP_5))).toMatchObject({
+      state: 'agreed', decidedByStudent: true, due: { iso: '2026-10-16T22:00:00.000Z' }, setAside: [{ reason: 'overruled' }],
+    });
+    expect(reminderTargets(task, ZONE).map((target) => target.task.due.iso)).toEqual(['2026-10-16T22:00:00.000Z']);
+    // The same page moving the time by as little is still a change to report.
+    task = applyReadings(task, [read('assignment-page', 'Due Oct 16, 2026 4:00 PM', SEP_8)], at(SEP_8));
+    expect(reconcileDeadline(task, at(SEP_8))).toMatchObject({ state: 'conflict', due: { iso: '2026-10-16T20:00:00.000Z' } });
+  });
+
+  it('leads with the chosen source when another says the same time in another zone', () => {
+    const task = visits(
+      read('assignment-page', 'Due Oct 16, 2026 5:00 PM', SEP_1),
+      read('announcement', 'due 2026-10-16T22:00:00Z', SEP_1),
+    );
+    expect(reconcileDeadline(task, at(SEP_5)).due.iso).toBe('2026-10-16T21:00:00.000Z');
+    expect(reconcileDeadline(choose(task, 'announcement'), at(SEP_5)).due.iso).toBe('2026-10-16T22:00:00.000Z');
+  });
+
+  it('leaves no date behind when the only one is withdrawn', () => {
+    const undated = blank({ due: { iso: null, raw: 'Due in week 6', zoneEvidence: 'none', timeAssumed: false, confidence: 'low' } });
+    const dated = correct(undated, '2026-10-16T21:00:00.000Z', SEP_5);
+    expect(reminderTargets(dated, ZONE)).toHaveLength(1);
+    // A rescan in between still finds no date, in new words.
+    const reread = mergeDeadline(dated, { ...undated, due: { ...undated.due, raw: 'Due in week 7' }, updatedAt: SEP_8 }, at(SEP_8));
+    for (const [task, raw] of [[dated, 'Due in week 6'], [reread, 'Due in week 7']] as const) {
+      const undone = resolveDeadline(task, { kind: 'reopen' }, at(SEP_8))!;
+      expect(undone.due).toMatchObject({ iso: null, raw });
+      expect(reconcileDeadline(undone, at(SEP_8))).toMatchObject({ state: 'uncertain', decidedByStudent: false, due: { iso: null } });
+      expect(reminderTargets(undone, ZONE)).toEqual([]);
+      expect(courseTaskSchema.safeParse(undone).success).toBe(true);
+    }
+  });
+
   it('can be undone, and corrected again to the same date', () => {
     const corrected = correct(conflicted(), 'Oct 16, 2026 5:00 PM', SEP_5);
     const reopened = resolveDeadline(corrected, { kind: 'reopen' }, at(SEP_8))!;
@@ -422,5 +459,37 @@ describe('the ledger', () => {
     ]);
     expect(decision?.kind).toBe('correction');
     expect(reconcileDeadline(old, at(SEP_8)).state).toBe('conflict');
+  });
+
+  it('never brings back a date the old row had already replaced', () => {
+    const on = (pageType: string) => ({ ...blank().provenance, pageType });
+    const moved = blank({
+      deadlineReadings: undefined, dueChangedAt: SEP_5, updatedAt: SEP_8,
+      due: { iso: OCT_21, raw: 'Due Oct 21', zoneEvidence: 'assumed-local', timeAssumed: false, confidence: 'high', lastObservedAt: SEP_8 },
+      provenance: on('calendar'),
+      dueHistory: [
+        { iso: '2026-10-08T03:59:00.000Z', raw: 'Due Oct 7', observedAt: SEP_1, provenance: on('announcements') },
+        { iso: OCT_14, raw: 'Due Oct 14', observedAt: SEP_1, provenance: on('assignment-list') },
+      ],
+    });
+    const { readings } = ledgerFromLegacy(moved);
+    expect(readings.map((entry) => entry.supersededAt === null)).toEqual([false, false, true]);
+    expect(readings.map((entry) => entry.supersededBy)).toEqual([readings[1]!.id, readings[2]!.id, null]);
+    expect(reconcileDeadline(moved, at(SEP_8))).toMatchObject({
+      due: { iso: OCT_21 }, groups: { length: 1 }, move: { from: { due: { iso: OCT_14 } }, noticedAt: SEP_5 },
+    });
+    expect(reminderTargets(moved, ZONE)).toHaveLength(1);
+  });
+
+  it('nor when the student who corrected such a row undoes it', () => {
+    const corrected = blank({
+      deadlineReadings: undefined, studentEdited: true,
+      due: { iso: '2026-10-16T21:00:00.000Z', raw: 'Due Oct 14', zoneEvidence: 'assumed-local', timeAssumed: false, confidence: 'confirmed' },
+      corrections: [{ field: 'due.iso', originalValue: OCT_14, correctedValue: '2026-10-16T21:00:00.000Z', correctedAt: SEP_5 }],
+      dueHistory: [{ iso: OCT_14, raw: 'Due Oct 14', observedAt: SEP_1, provenance: blank().provenance }],
+      dueConflict: { observed: { iso: OCT_21, raw: 'Due Oct 21', observedAt: SEP_8, provenance: { ...blank().provenance, pageType: 'calendar' } } },
+    });
+    const undone = resolveDeadline(corrected, { kind: 'reopen' }, at(SEP_8))!;
+    expect(reconcileDeadline(undone, at(SEP_8))).toMatchObject({ due: { iso: OCT_21 }, groups: { length: 1 } });
   });
 });

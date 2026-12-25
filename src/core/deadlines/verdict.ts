@@ -70,11 +70,12 @@ export interface VerdictOptions {
   timeZone: string;
 }
 
-type DatedReading = DeadlineReading & { due: DueDate & { iso: string } };
-const dated = (reading: DeadlineReading): reading is DatedReading => isDated(reading.due);
+export type DatedReading = DeadlineReading & { due: DueDate & { iso: string } };
+export const dated = (reading: DeadlineReading): reading is DatedReading => isDated(reading.due);
 
 /** A text date further than this from the LMS date is taken to be another term's. */
 const OTHER_TERM_MS = 180 * 86_400_000;
+const NO_DATE: DueDate = { iso: null, raw: '', zoneEvidence: 'none', timeAssumed: false, confidence: 'low' };
 /** An unacknowledged move stops being news after this long. */
 const MOVE_NEWS_MS = 14 * 86_400_000;
 
@@ -85,21 +86,37 @@ export function deadlineInstant(due: DueDate & { iso: string }, timeZone: string
   return due.timeAssumed ? endOfCivilDay(due.iso, usableZone(due.timeZone, timeZone)) : Date.parse(due.iso);
 }
 
-function byPrecision(timeZone: string) {
+/**
+ * Whether two readings give one deadline. Sources a few hours apart may be one
+ * time written in two zones, but the student's own date is never in doubt that
+ * way: they typed it in their zone, looking at what the source said.
+ */
+export function sameDeadline(a: DatedReading, b: DatedReading, timeZone: string): boolean {
+  const relation = relate(a.due, b.due, timeZone);
+  if (relation === 'zone') return a.source !== 'student' && b.source !== 'student';
+  return relation !== 'different';
+}
+
+/**
+ * Best wording first. A stated time still beats a bare date, so choosing
+ * "October 14" does not discard the 5:00 PM another source gives for that day.
+ */
+function byPrecision(timeZone: string, chosenId: string | undefined) {
   return (a: DatedReading, b: DatedReading): number =>
     Number(a.due.timeAssumed) - Number(b.due.timeAssumed) ||
+    Number(b.id === chosenId) - Number(a.id === chosenId) ||
     deadlineInstant(a.due, timeZone) - deadlineInstant(b.due, timeZone) ||
     Number(b.due.zoneEvidence === 'explicit') - Number(a.due.zoneEvidence === 'explicit') ||
     SOURCE_ORDER.indexOf(a.source) - SOURCE_ORDER.indexOf(b.source) ||
     a.id.localeCompare(b.id);
 }
 
-function group(readings: DatedReading[], { now, timeZone }: VerdictOptions): (DateGroup & { lead: DatedReading; readings: DatedReading[] })[] {
+function group(readings: DatedReading[], chosenId: string | undefined, { now, timeZone }: VerdictOptions): (DateGroup & { lead: DatedReading; readings: DatedReading[] })[] {
   const groups: DatedReading[][] = [];
   // Exact times first, so a bare date joins the time it matches rather than
   // gluing two different times on the same day into one "agreement".
-  for (const reading of [...readings].sort(byPrecision(timeZone))) {
-    const home = groups.find((members) => agree(members[0]!.due, reading.due, timeZone));
+  for (const reading of [...readings].sort(byPrecision(timeZone, chosenId))) {
+    const home = groups.find((members) => sameDeadline(members[0]!, reading, timeZone));
     if (home) home.push(reading);
     else groups.push([reading]);
   }
@@ -201,10 +218,13 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
 
   if (tier === -1) {
     // Nothing dated was read. The row may still carry text no parser could use.
-    const unreadable = task.due.iso === null && task.due.raw.trim() !== '';
+    // A date still on the row was the student's and has been withdrawn.
+    const withdrawn = task.due.iso !== null && all.some((entry) => entry.source === 'student');
+    const due = withdrawn ? task.undatedDue ?? NO_DATE : task.due;
+    const unreadable = due.iso === null && due.raw.trim() !== '';
     return {
       state: unreadable ? 'uncertain' : 'none',
-      due: task.due, driver: null, groups: [], gap: null, midnightSlip: false, move: null,
+      due, driver: null, groups: [], gap: null, midnightSlip: false, move: null,
       caveats: unreadable ? ['unreadable'] : [],
       setAside, suggestions: offered, decidedByStudent: false, chosen: null,
     };
@@ -231,7 +251,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
   if (decision && chosen) {
     const considered = all.filter((entry) => decision.basis.includes(entry.id));
     live = live.filter((entry) => {
-      if (entry.id === chosen.id || agree(entry.due, chosen.due, timeZone)) return true;
+      if (entry.id === chosen.id || sameDeadline(entry, chosen, timeZone)) return true;
       // Overruled if it was on screen when the student decided, or if it is an
       // LMS field repeating an LMS date they had already overruled.
       const overruled =
@@ -242,7 +262,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
     });
   }
 
-  const groups = group(live, options);
+  const groups = group(live, chosen?.id, options);
   // A possible match that repeats a date already in hand asks nothing useful.
   const suggestions = offered.filter((entry) => !groups.some(({ lead }) => agree(lead.due, entry.due, timeZone)));
   const leading = groups.find((entry) => !entry.passed) ?? groups.at(-1)!;

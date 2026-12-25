@@ -98,6 +98,8 @@ export const courseTaskSchema = z.object({
    */
   deadlineReadings: z.array(deadlineReadingSchema).max(MAX_DEADLINE_READINGS).optional(),
   deadlineDecision: deadlineDecisionSchema.nullable().optional(),
+  /** What the row said before any date was on record, restored if every date is withdrawn. */
+  undatedDue: dueDateSchema.optional(),
   /** Moves noticed up to this moment have been acknowledged by the student. */
   deadlineMoveSeenAt: z.string().datetime().optional(),
   status: taskStatusSchema.default('todo'),

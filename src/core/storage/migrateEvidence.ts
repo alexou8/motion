@@ -18,7 +18,14 @@ export function migrateTaskEvidence(raw: unknown, at: string): CourseTask | null
   if (!parsed.success || parsed.data.deadlineReadings !== undefined) return null;
   const task = parsed.data;
   const { readings, decision } = ledgerFromLegacy(task);
-  const next: CourseTask = { ...task, deadlineReadings: readings, deadlineDecision: decision };
+  // Before v5 a corrected row kept the page's own text beside the student's date.
+  const wasUndated = task.due.iso !== null && task.corrections.find((entry) => entry.field === 'due.iso')?.originalValue === null;
+  const next: CourseTask = {
+    ...task,
+    deadlineReadings: readings,
+    deadlineDecision: decision,
+    ...(wasUndated ? { undatedDue: { iso: null, raw: task.due.raw, zoneEvidence: 'none', timeAssumed: false, confidence: 'low' } } : {}),
+  };
   if (!isComplete(task.status) || task.statusEvidence?.length) return next;
 
   const evidence = completionOnRecord(task);

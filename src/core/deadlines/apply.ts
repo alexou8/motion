@@ -1,8 +1,8 @@
 import type { CourseTask, DeadlineDecision, DeadlineReading, DueDate, DueHistoryEntry } from '../domain';
 import { parseDueDate } from '../parse/dueDate';
-import { agree, isDated } from './compare';
+import { isDated } from './compare';
 import { isStructured, ledgerOf, readingFromTask, recordReadings, studentReading, type NewReading } from './ledger';
-import { reconcileDeadline, type VerdictOptions } from './verdict';
+import { dated, reconcileDeadline, sameDeadline, type VerdictOptions } from './verdict';
 
 /** Where readings and decisions are folded back into a stored task. */
 
@@ -56,10 +56,10 @@ function withLedger(
   const verdict = reconcileDeadline(next, options);
 
   const own = decision?.kind === 'correction' ? readings.find((entry) => entry.id === decision.readingId) : undefined;
-  const opposing = own && isDated(own.due) && verdict.state === 'conflict'
+  const opposing = own && dated(own) && verdict.state === 'conflict'
     ? verdict.groups
         .flatMap((group) => group.readings)
-        .filter((entry) => isDated(entry.due) && !agree(entry.due, own.due as DueDate & { iso: string }, options.timeZone))
+        .filter((entry) => dated(entry) && !sameDeadline(entry, own, options.timeZone))
         .sort((a, b) => b.lastObservedAt.localeCompare(a.lastObservedAt))[0]
     : undefined;
 
@@ -67,8 +67,11 @@ function withLedger(
   const unchanged = verdict.due.iso === task.due.iso && verdict.due.raw === task.due.raw;
   const moved = closed.length > 0 && verdict.due.iso !== task.due.iso;
   const at = readings.find((entry) => entry.id === closed.at(-1)?.supersededBy)?.firstObservedAt;
+  // Kept while a date applies, so withdrawing the only one has something to go back to.
+  const undatedDue = verdict.due.iso === null ? undefined : task.due.iso === null ? task.due : task.undatedDue;
   return {
     ...next,
+    undatedDue,
     due: unchanged
       ? { ...task.due, ...(verdict.due.lastObservedAt ? { lastObservedAt: verdict.due.lastObservedAt } : {}) }
       : verdict.due,
@@ -89,7 +92,10 @@ export function mergeDeadline(existing: CourseTask, incoming: CourseTask, option
   const reading = readingFromTask(incoming);
   const merged = applyReadings(existing, reading ? [reading] : [], options);
   // With no date from anywhere, newer unreadable wording is still worth showing.
-  if (merged.due.iso === null && incoming.due.raw.trim() !== '') return { ...merged, due: incoming.due };
+  if (incoming.due.iso === null && incoming.due.raw.trim() !== '') {
+    if (merged.due.iso === null) return { ...merged, due: incoming.due };
+    if (merged.undatedDue) return { ...merged, undatedDue: incoming.due };
+  }
   return merged;
 }
 

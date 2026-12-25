@@ -38,6 +38,7 @@ export function mergeExtractedTask(existing: CourseTask | null, incoming: Course
     deadlineReadings: deadline.deadlineReadings,
     deadlineDecision: deadline.deadlineDecision,
     deadlineMoveSeenAt: existing.deadlineMoveSeenAt,
+    undatedDue: deadline.undatedDue,
     corrections: existing.corrections,
     studentEdited: existing.studentEdited,
     createdAt: existing.createdAt,

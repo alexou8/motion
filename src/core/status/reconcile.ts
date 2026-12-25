@@ -45,6 +45,8 @@ function record(log: readonly StatusEvidence[], entry: StatusEvidence): StatusEv
     candidate.claim === entry.claim &&
     candidate.source === entry.source &&
     candidate.provenance?.pageType === entry.provenance?.pageType;
+  // Pages can be read out of order. An older sighting never replaces a newer one.
+  if (log.some((candidate) => same(candidate) && candidate.observedAt > entry.observedAt)) return [...log];
   return [...log.filter((candidate) => !same(candidate)), entry]
     .sort((a, b) => a.observedAt.localeCompare(b.observedAt))
     .slice(-MAX_STATUS_EVIDENCE);
@@ -94,13 +96,15 @@ export function reconcileStatus(existing: CourseTask, incoming: CourseTask): Sta
   if (correction && evidence.observedAt <= correction.correctedAt) return keep(next);
 
   if (evidence.claim === 'submitted' || evidence.claim === 'graded') {
-    const reopenedSince = log.some(
+    // A reopening is an event: whatever page reported the submission before it,
+    // that submission no longer counts. "Not submitted" is only a description,
+    // which a lagging list can get wrong, so there authority decides.
+    const undoneSince = log.some(
       (entry) =>
-        (entry.claim === 'reopened' || entry.claim === 'not-submitted') &&
         entry.observedAt > evidence.observedAt &&
-        authority(entry) >= authority(evidence),
+        (entry.claim === 'reopened' || (entry.claim === 'not-submitted' && authority(entry) >= authority(evidence))),
     );
-    if (reopenedSince) return keep(next);
+    if (undoneSince) return keep(next);
     return settle(existing.status === 'graded' ? 'graded' : evidence.claim);
   }
 
@@ -124,6 +128,31 @@ export function reconcileStatus(existing: CourseTask, incoming: CourseTask): Sta
   // A new attempt on something already finished does not unfinish it.
   if (correction || isComplete(existing.status)) return keep(next);
   return settle('in-progress');
+}
+
+/**
+ * Names the state of a task's completion. An answer from the panel carries the
+ * one it was drawn from, so it cannot settle evidence the student never saw.
+ */
+export function statusRevision(task: StatusFields): string {
+  const evidence = (task.statusEvidence ?? []).map((entry) => `${entry.claim}@${entry.source}@${entry.observedAt}`);
+  return [task.status, task.statusReview?.flaggedAt ?? '', ...evidence].join('|');
+}
+
+/**
+ * Settles a completion Motion could not verify. Null when the question the
+ * student answered is no longer the one on record.
+ */
+export function answerCompletion(task: CourseTask, handedIn: boolean, seen: string, at: string): CourseTask | null {
+  if (!task.statusReview || statusRevision(task) !== seen) return null;
+  const status = handedIn ? 'submitted' : 'todo';
+  return {
+    ...task,
+    ...studentStatus(task, status, at),
+    studentEdited: true,
+    updatedAt: at,
+    corrections: [...task.corrections, { field: 'status', originalValue: task.status, correctedValue: status, correctedAt: at }],
+  };
 }
 
 /** The student's own answer: the last word until newer LMS evidence arrives. */

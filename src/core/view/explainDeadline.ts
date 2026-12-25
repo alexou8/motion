@@ -42,6 +42,8 @@ export function deadlineHeadline(verdict: DeadlineVerdict): string | null {
     if (first === second) return `${sentenceCase(first!)} gives two dates, ${verdict.gap} apart`;
     return `${sentenceCase(first!)} and ${second} disagree by ${verdict.gap}`;
   }
+  if (verdict.state === 'moved' && verdict.move && verdict.move.from.channel !== verdict.move.to.channel)
+    return `A newer reading, from ${sourceName(verdict.move.to)}, is ${verdict.move.gap} ${verdict.move.direction}`;
   if (verdict.state === 'moved' && verdict.move)
     return `${sentenceCase(sourceName(verdict.move.to))} moved this date ${verdict.move.gap} ${verdict.move.direction}`;
   return null;

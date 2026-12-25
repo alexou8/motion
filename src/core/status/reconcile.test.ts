@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { courseTaskSchema, type CourseTask, type StatusClaim } from '../domain';
-import { completionIsTrusted, reconcileStatus, studentStatus } from './reconcile';
+import { answerCompletion, completionIsTrusted, reconcileStatus, statusRevision, studentStatus } from './reconcile';
 
 const T = (day: number) => `2026-09-${String(day).padStart(2, '0')}T12:00:00.000Z`;
 
@@ -51,6 +51,17 @@ describe('reconcileStatus', () => {
     expect(merge(merged, task(T(1), 'submitted')).status).toBe('todo');
   });
 
+  it('a reopening outlives any submission seen before it, whichever page reports that late', () => {
+    const reopened = merge(task(T(1), 'submitted'), task(T(5), 'reopened', 'assignment-list'));
+    expect(merge(reopened, task(T(3), 'submitted', 'assignment')).status).toBe('todo');
+    expect(merge(reopened, task(T(3), 'graded', 'assignment')).status).toBe('todo');
+    // An older reopening arriving late does not push the newer one out of the record.
+    const twice = merge(reopened, task(T(2), 'reopened', 'assignment-list'));
+    expect(merge(twice, task(T(3), 'submitted', 'assignment')).status).toBe('todo');
+    // Something submitted after it still completes the task, even from a list.
+    expect(merge(reopened, task(T(6), 'submitted')).status).toBe('submitted');
+  });
+
   it('keeps the student’s answer until the LMS says something newer', () => {
     const existing = task(T(1), 'submitted');
     const corrected = {
@@ -70,5 +81,26 @@ describe('reconcileStatus', () => {
     expect(merge(flagged, task(T(2))).statusReview).toBeTruthy();
     expect(merge(flagged, task(T(2), 'not-submitted'))).toMatchObject({ status: 'todo', statusReview: null });
     expect(merge(flagged, task(T(2), 'submitted'))).toMatchObject({ status: 'submitted', statusReview: null });
+  });
+});
+
+describe('answerCompletion', () => {
+  const flagged = task(T(1), undefined, 'assignment-list', {
+    status: 'submitted', statusEvidence: [], statusReview: { reason: 'unverified-completion', flaggedAt: T(1) },
+  });
+
+  it('settles the question that was shown', () => {
+    expect(answerCompletion(flagged, true, statusRevision(flagged), T(2))).toMatchObject({ status: 'submitted', statusReview: null });
+    expect(answerCompletion(flagged, false, statusRevision(flagged), T(2))).toMatchObject({ status: 'todo', statusReview: null });
+  });
+
+  it('is refused once a page has answered it', () => {
+    const seen = statusRevision(flagged);
+    const reopened = merge(flagged, task(T(2), 'reopened'));
+    expect(reopened.status).toBe('todo');
+    expect(answerCompletion(reopened, true, seen, T(3))).toBeNull();
+    // Flagged again later is still a different question.
+    const again = { ...reopened, status: 'submitted' as const, statusReview: flagged.statusReview };
+    expect(answerCompletion(again, true, seen, T(3))).toBeNull();
   });
 });

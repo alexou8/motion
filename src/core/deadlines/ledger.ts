@@ -226,10 +226,18 @@ export function studentReading(due: DueDate, provenance: Provenance, at: string)
   };
 }
 
+/** A change recorded before readings were kept: closed, and linked to what replaced it. */
+function closedReading(entry: DeadlineReading, next: DeadlineReading | undefined, closedAt: string): DeadlineReading {
+  const supersededAt = [entry.lastObservedAt, next?.firstObservedAt ?? closedAt].sort().at(-1)!;
+  return { ...entry, supersededAt, supersededBy: next?.role === entry.role ? next.id : null };
+}
+
 /**
- * Rebuilds a ledger from a row written before readings were kept. Everything
- * here was recorded at the time: past dates in `dueHistory`, the student's
- * correction with the value it replaced, and any date Learn showed since.
+ * Rebuilds a ledger from a row written before readings were kept.
+ *
+ * Such a row held one Learn date at a time, whatever page it came from:
+ * `dueHistory` is what that date used to be, so none of it is current. Only
+ * the last date Learn showed is left open, beside the student's own.
  */
 export function ledgerFromLegacy(task: CourseTask): Ledger {
   const observed = (iso: string | null, raw: string, at: string, provenance: Provenance, confidence: DueDate['confidence']): NewReading | null =>
@@ -238,40 +246,48 @@ export function ledgerFromLegacy(task: CourseTask): Ledger {
       provenance,
       due: { iso, raw, zoneEvidence: 'assumed-local', timeAssumed: false, confidence, lastObservedAt: at },
     });
+  const corrections = task.corrections.filter((entry) => entry.field === 'due.iso');
+  const setByStudent = corrections.length > 0 || task.due.confidence === 'confirmed';
+
+  // The first correction replaced Learn's date; later ones replaced the student's.
+  const [first] = corrections;
+  const correctedAt = first?.correctedAt ?? task.updatedAt;
+  const replaced = typeof first?.originalValue === 'string' && !Number.isNaN(Date.parse(first.originalValue))
+    ? observed(
+        first.originalValue, task.due.raw,
+        task.due.lastObservedAt && task.due.lastObservedAt <= correctedAt ? task.due.lastObservedAt : correctedAt,
+        task.provenance, 'high',
+      )
+    : null;
+  const since = task.dueConflict?.observed;
+  const latest = !setByStudent
+    ? readingFromTask(task)
+    : since
+      ? observed(since.iso, since.raw, since.observedAt, since.provenance, since.confidence ?? 'high')
+      : replaced;
+
+  const past = task.dueHistory.flatMap((entry) => observed(entry.iso, entry.raw, entry.observedAt, entry.provenance, entry.confidence ?? 'high') ?? []);
+  if (since && replaced && !past.some((entry) => entry.due.iso === replaced.due.iso)) past.push(replaced);
+  if (past.at(-1)?.due.iso === latest?.due.iso) past.pop();
 
   let readings: DeadlineReading[] = [];
-  const add = (reading: NewReading | null) => {
-    if (reading) readings = recordReadings(readings, [reading]);
+  for (const entry of latest ? [...past, latest] : past) readings.push(append(readings, entry));
+  const open = latest ? readings.at(-1)! : null;
+  // Seen again since, but it was noticed when the row says the date changed.
+  if (open && !setByStudent && task.dueChangedAt && task.dueChangedAt < open.firstObservedAt)
+    readings[readings.length - 1] = { ...open, firstObservedAt: task.dueChangedAt };
+  readings = readings.map((entry, index) =>
+    entry.id === open?.id ? entry : closedReading(entry, readings[index + 1], correctedAt));
+  if (!setByStudent || task.due.iso === null) return { readings, decision: null };
+
+  // A date Learn showed after the correction was never weighed by the student.
+  const basis = readings.filter((entry) => !since || entry.id !== open?.id).map((entry) => entry.id);
+  const decidedAt = corrections.at(-1)?.correctedAt ?? task.updatedAt;
+  const own = append(readings, studentReading(task.due, task.provenance, decidedAt));
+  return {
+    readings: [...readings, own],
+    decision: { kind: 'correction', readingId: own.id, decidedAt, basis: [...basis, own.id] },
   };
-
-  for (const past of task.dueHistory) add(observed(past.iso, past.raw, past.observedAt, past.provenance, past.confidence ?? 'high'));
-
-  const correction = task.corrections.find((entry) => entry.field === 'due.iso');
-  const setByStudent = correction !== undefined || task.due.confidence === 'confirmed';
-  if (!setByStudent) {
-    add(readingFromTask(task));
-    return { readings, decision: null };
-  }
-
-  if (correction && typeof correction.originalValue === 'string' && !Number.isNaN(Date.parse(correction.originalValue))) {
-    const at = task.due.lastObservedAt && task.due.lastObservedAt <= correction.correctedAt
-      ? task.due.lastObservedAt
-      : correction.correctedAt;
-    const known = readings.some((entry) => entry.due.iso === correction.originalValue);
-    if (!known) add(observed(correction.originalValue, task.due.raw, at, task.provenance, 'high'));
-  }
-  const beforeConflict = readings.map((entry) => entry.id);
-  if (task.dueConflict) {
-    const { iso, raw, observedAt, provenance, confidence } = task.dueConflict.observed;
-    add(observed(iso, raw, observedAt, provenance, confidence ?? 'high'));
-  }
-  if (task.due.iso === null) return { readings, decision: null };
-
-  const lastCorrection = [...task.corrections].reverse().find((entry) => entry.field === 'due.iso');
-  const decidedAt = lastCorrection?.correctedAt ?? task.updatedAt;
-  add(studentReading(task.due, task.provenance, decidedAt));
-  const own = readings.find((entry) => entry.source === 'student' && entry.supersededAt === null)!;
-  return { readings, decision: { kind: 'correction', readingId: own.id, decidedAt, basis: [...beforeConflict, own.id] } };
 }
 
 export function ledgerOf(task: CourseTask): Ledger {
