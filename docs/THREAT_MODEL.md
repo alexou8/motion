@@ -119,7 +119,16 @@ the tab navigates between the worker's check and the content script's reply
 
 Brightspace controls may live inside nested open shadow roots. Snapshot discovery
 visits at most 50,000 elements and retains the existing descriptor limit; it
-does not traverse closed roots or iframe documents. Labels resolve in the
+does not traverse closed roots or iframe documents.
+
+Reading dates does look inside same-origin frames, because Brightspace shows
+content topics in one. Each frame is first assessed on its own address, title
+and text, and one that shows an attempt contributes nothing. A page that embeds
+an attempt by address is restricted as a whole. Editable content is never read as
+course text. — *Mitigated (`src/core/adapters/frames.ts`,
+`src/core/adapters/d2lDateMentions.test.ts`)*
+
+Labels resolve in the
 control's own root and through rendered slots. Visibility follows the composed
 ancestor chain, including slot wrappers and hosts, so hidden or inert controls
 are excluded. Before acting, a handle must still belong to the same document
@@ -191,11 +200,34 @@ closed. — *Mitigated (`src/core/policy/policy.test.ts`,
 not protection against compromise of the privileged extension context.
 
 A page can also change after the student has read the dialog. The approval
-therefore carries a fingerprint of the reviewed control: label, form action and
-method, page and payload. The content script compares it immediately before the
-effect; a difference voids the approval and asks again. — *Mitigated
-(`src/content/actor.test.ts`, `npm run test:agent`)*. Text inside an editor in a
-cross-origin frame is not covered.
+therefore carries a fingerprint of the control and of what pressing it would
+send. `src/content/submission.ts` is the only definition of that. It runs when
+the student is asked and again in the same turn as the click, and covers:
+
+- the page, its item identifiers, the control and its label;
+- the destination after the document's base address, with its query, and the
+  method, window and encoding, honouring the button's own overrides;
+- the entries the browser builds from `FormData(form, submitter)`, so disabled
+  fields and fieldsets, form owners, `formdata` handlers and the button's own
+  value follow the browser's rules;
+- every field's state, whether or not it would be sent, including editors in
+  same-origin frames and open shadow roots.
+
+A difference voids the approval and asks again. The dialog shows the destination
+and contents read at that moment, never the older plan. Hidden values and
+passwords are named, not copied. A form that sends to a non-HTTPS address, or to
+a different item than its page, is refused. — *Mitigated
+(`src/content/actor.test.ts`, `npm run test:agent`)*
+
+What remains possible:
+
+- The page's own scripts run during the click. They can change data in `click`,
+  `submit` or `formdata` handlers after the check, or send something else with
+  `fetch`. A hostile course page could always do this; Motion cannot see it.
+- A file is compared by name, type, size and time, not by its bytes.
+- An editor in a cross-origin frame cannot be read. The dialog says so.
+- Reloading the page always asks again. The digest is keyed per page load so a
+  short value cannot be guessed from it; it is not a signature.
 
 ## T7 — Concurrent execution of the same workflow
 
@@ -281,7 +313,11 @@ yet exercised in a real browser)*
 
 Tabs Motion opens carry a `motion_op` query parameter so they can be recognised
 after a worker restart. That parameter is sent to the LMS with the request. It
-is an opaque operation id and carries no student data. — *Accepted*
+is an opaque operation id and carries no student data. It is not evidence of
+ownership: a link can carry it onward. The first load of a tab Motion opened is
+recognised by a separate record of where that tab was sent, used once. Any later
+navigation makes the tab the student's. — *Mitigated
+(`src/background/workspaceEvents.test.ts`)*
 
 ## T14 — Acting on tabs Motion does not own
 
@@ -445,9 +481,10 @@ not claimed*
 Local mode stays local. Cloud mode names the selected provider and requires
 disclosure acceptance before sending the student's message, session plan/state
 labels, relevant notes, and bounded excerpts from pages read for the session.
-Each source excerpt is capped at 8,000 characters. Selected page/note context
-has a 24,000-character text budget, and the complete agent system prompt has
-its own 24,000-character cap; bounded conversation history is additional. Excluded
+Each source excerpt is capped at 8,000 characters and one whole request,
+instructions and conversation included, at 24,000. The conversation gets at most
+8,000 of those. Callers trim to fit, and the cloud adapters refuse anything
+longer before it is sent (`src/core/ai/budget.ts`). Excluded
 sources are omitted from direct source context; earlier notes/conversation may
 still contain their material. There is no Motion proxy, telemetry, or silent provider
 fallback. — *Mitigated in design*

@@ -46,8 +46,9 @@
 In cloud mode, only during a model turn and only after you accept the
 disclosure, Motion sends your message, session plan and state labels, relevant
 notes, and bounded excerpts from pages Motion read for that session. Each source
-excerpt is at most 8,000 characters and each request at most 24,000. Excluded
-sources are left out. See [DATA.md](DATA.md) and
+excerpt is at most 8,000 characters. A whole request, including the instructions
+and earlier messages, is at most 24,000. When a draft is too long to review in
+one request, Motion says how much it sent. Excluded sources are left out. See [DATA.md](DATA.md) and
 [ADR 0005](adr/0005-ai-provider-abstraction-and-byok.md).
 
 ## Working in the background

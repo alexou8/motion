@@ -121,9 +121,8 @@ backend.
   mode requires disclosure acceptance and sends the student's message, session
   plan/state labels, relevant notes and bounded page excerpts to the selected
   provider only, during the model turn. Excerpts are capped at 8,000 characters
-  per source. Selected page/note text has a 24,000-character budget; the complete
-  agent system prompt has a separate 24,000-character cap. Bounded conversation
-  history is additional, and excluded sources are omitted from new direct
+  per source and the whole request, conversation included, at 24,000. Excluded
+  sources are omitted from new direct
   source context. Earlier notes/conversation may still contain their material.
 - Keys default to trusted session storage; explicit opt-in may remember them
   only in the OS credential vault through the optional native companion.

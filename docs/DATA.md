@@ -102,7 +102,11 @@ supersededAt / By   set when the same source later gave another date
 `deadlineDecision` records which reading the student settled on and which ones
 they had seen, so a later date is raised again. The verdict (agreed, conflict,
 moved or uncertain) is not stored. `src/core/deadlines` works it out from the
-readings. A task keeps at most 60. See
+readings. `undatedDue` keeps what the row said before it had any date, so undoing
+the only one leaves the task undated again.
+
+Migration 5 imports `dueHistory` as closed readings, each linked to the date that
+replaced it. Only the last date Learn showed, and the student's own, stay open. A task keeps at most 60. See
 [ADR 0011](adr/0011-deadlines-and-completion-as-evidence.md).
 
 ## Completion is evidence too
@@ -111,7 +115,21 @@ readings. A task keeps at most 60. See
 not submitted, reopened), each with its wording, source and time. A page with no
 recognisable status adds nothing. Migration 5 re-derived claims for old records
 where the wording was kept. A completion without any is marked
-`statusReview: unverified-completion` until the student answers.
+`statusReview: unverified-completion` until the student answers. A submission
+seen before a reopening never completes the task again, whichever page showed it.
+
+## Answers carry what was on screen
+
+An answer about a completion, a deadline or a changed checklist item includes
+the evidence the panel was showing. The worker compares it inside the same
+transaction and refuses it if a page has been read since.
+
+## What an approval keeps
+
+While a question is open, `approvals.sends` holds the names and up to 300
+characters of each value the form would send, for the dialog to show. Hidden and
+password values are never copied. The list is removed when the student answers
+or the question expires. The stored fingerprint is a digest and contains no text.
 
 ## Checklists follow their page
 

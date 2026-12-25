@@ -29,22 +29,26 @@ network, no clock of its own.
 While sources conflict, the earliest date that has not passed drives reminders.
 An early reminder costs less than a late one. The student can pick a source or
 set one field. That answer survives rescans, and a new date from the course
-after it is raised again instead of being hidden.
+after it is raised again instead of being hidden. The student's own date is never
+explained away as a time zone mix-up. Undoing the only date leaves none.
 
 **Text.** Dates in a syllabus, announcement or instructions are applied only
 when a sentence has one date, wording that says it is a deadline, and one task
 named by its whole title or by a link. Anything weaker is offered as a suggestion and never applied.
 
 **Completion.** Status is a list of claims with wording, source and time.
-Newer evidence outranks older, an explicit reopening restores the task, and a
+Newer evidence outranks older, an explicit reopening restores the task and
+outlives any submission seen before it, and a
 page Motion cannot read adds no claim, so it never silences a reminder.
 
 **Old records.** Migration 5 re-derives evidence where the original wording was
-kept. A completion with no evidence is flagged for the student to confirm. Motion does not guess.
+kept. A completion with no evidence is flagged for the student to confirm. Motion
+does not guess. Dates an old record had already replaced are imported as closed
+history, never as current evidence.
 
 **Approvals and checklists** follow the same idea. An approval stores a
-fingerprint of the control as it was reviewed (label, form action and method,
-page and payload). The content script compares it immediately before acting, and
+fingerprint of the control and of what pressing it would send, as the browser
+builds it (see T6 in the [threat model](../THREAT_MODEL.md)). The content script compares it immediately before acting, and
 a difference voids the approval and asks again. Reading an assignment again
 updates its checklist in place: ticks and the student's own items stay, and
 changed instructions are flagged.
