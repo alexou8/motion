@@ -5,7 +5,9 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createExtensionArchive } from './package.mjs';
+import { assertSafeZipName, createExtensionArchive } from './package.mjs';
+
+const windows = process.platform === 'win32';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'motion-package-test-'));
@@ -64,18 +66,30 @@ test('same build produces identical ZIP bytes after timestamps change', (t) => {
 test('missing manifest and symbolic links fail before packaging outside files', (t) => {
   const { root, dist } = fixture(t);
   const linkedDist = join(root, 'linked-dist');
-  symlinkSync(dist, linkedDist);
+  // Windows needs extra rights for a symbolic link, but not for a junction. Elsewhere the type is ignored.
+  symlinkSync(dist, linkedDist, 'junction');
   assert.throws(() => createExtensionArchive(linkedDist), /symbolic link/);
   const empty = join(root, 'empty');
   mkdirSync(empty);
   assert.throws(() => createExtensionArchive(empty), /manifest.json is missing/);
-  writeFileSync(join(root, 'private.txt'), 'Synthetic private input.');
-  symlinkSync(join(root, 'private.txt'), join(dist, 'linked.txt'));
+  const outside = join(root, 'private');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'private.txt'), 'Synthetic private input.');
+  // A junction can only point at a folder, so Windows links the folder and others link the file.
+  if (windows) symlinkSync(outside, join(dist, 'linked'), 'junction');
+  else symlinkSync(join(outside, 'private.txt'), join(dist, 'linked.txt'));
   assert.throws(() => createExtensionArchive(dist), /symbolic link/);
 });
 
 test('unsafe archive filenames are refused', (t) => {
+  for (const name of ['unsafe\nname.txt', 'unsafe\rname.txt', 'unsafe\0name.txt', 'assets\\name.txt'])
+    assert.throws(() => assertSafeZipName(name), /Unsafe ZIP path/);
+  assert.doesNotThrow(() => assertSafeZipName('assets/café.txt'));
+
   const { dist } = fixture(t);
-  writeFileSync(join(dist, 'unsafe\nname.txt'), 'Synthetic content.');
+  const write = () => writeFileSync(join(dist, 'unsafe\nname.txt'), 'Synthetic content.');
+  // Windows will not create such a file at all, so no build there can contain one.
+  if (windows) return assert.throws(write);
+  write();
   assert.throws(() => createExtensionArchive(dist), /Unsafe ZIP path/);
 });

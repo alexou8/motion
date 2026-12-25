@@ -135,22 +135,25 @@ class InstallerTests(unittest.TestCase):
             install.validate_configuration(extension_id, "chrome-extension://abcdefghijklmnopabcdefghijklmnop")
         with self.assertRaises(ValueError):
             install.validate_configuration("not-an-extension-id", origin)
-        manifest = install.native_manifest(Path("/absolute/fixed-wrapper"), origin)
+        wrapper = Path("/absolute/fixed-wrapper").absolute()
+        manifest = install.native_manifest(wrapper, origin)
         self.assertEqual(manifest["allowed_origins"], [origin])
-        self.assertEqual(manifest["path"], "/absolute/fixed-wrapper")
+        self.assertEqual(manifest["path"], str(wrapper))
 
     def test_profile_dir_requires_one_absolute_chrome_user_data_directory(self) -> None:
+        # "/tmp/profile" has no drive on Windows, so it is not absolute there.
+        profile = Path("/tmp/profile").absolute()
         with self.assertRaises(ValueError):
             install.profile_path("relative-profile", ("chrome",))
         with self.assertRaises(ValueError):
-            install.profile_path("/tmp/profile", ("chrome", "brave"))
-        self.assertEqual(install.profile_path("/tmp/profile", ("chrome",)), Path("/tmp/profile").resolve())
+            install.profile_path(str(profile), ("chrome", "brave"))
+        self.assertEqual(install.profile_path(str(profile), ("chrome",)), profile.resolve())
 
     def test_registration_state_retains_shared_host_until_other_browser_manifest_is_removed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            chrome = Path("/tmp/chrome/NativeMessagingHosts/com.motion.keychain.json")
-            brave = Path("/tmp/brave/NativeMessagingHosts/com.motion.keychain.json")
+            chrome = Path("/tmp/chrome/NativeMessagingHosts/com.motion.keychain.json").absolute()
+            brave = Path("/tmp/brave/NativeMessagingHosts/com.motion.keychain.json").absolute()
             origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
             install.write_registered_manifest_paths(root, {chrome, brave}, origin)
             remaining = install.registered_manifest_paths(root) - {chrome}

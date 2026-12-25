@@ -40,6 +40,11 @@ export function extensionFiles(dist) {
   return files;
 }
 
+/** Refuses names that ZIP tools could read as another path or another entry. */
+export function assertSafeZipName(name) {
+  if (name.includes('\\') || /[\r\n\x00]/.test(name)) throw new Error(`Unsafe ZIP path: ${name}`);
+}
+
 export function createExtensionArchive(dist) {
   const files = extensionFiles(dist);
   if (!files.some((file) => relative(dist, file) === 'manifest.json')) {
@@ -52,7 +57,7 @@ export function createExtensionArchive(dist) {
   let offset = 0;
   for (const file of files) {
     const name = relative(dist, file).split(sep).join('/');
-    if (name.includes('\\') || /[\r\n\x00]/.test(name)) throw new Error(`Unsafe ZIP path: ${name}`);
+    assertSafeZipName(name);
     const nameBytes = Buffer.from(name, 'utf8');
     const contents = readFileSync(file);
     const deflated = deflateRawSync(contents, { level: 9 });

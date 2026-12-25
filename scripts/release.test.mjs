@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { packageExtension } from './package.mjs';
 import { prepareRelease, releaseMetadata, validateVersion, writeChecksums } from './release.mjs';
@@ -110,7 +110,7 @@ function repositoryState({
       for (const path of args.filter(
         (arg) => arg.endsWith('.zip') || arg.endsWith('.json') || arg.endsWith('SHA256SUMS'),
       )) {
-        state.files.set(path.split('/').at(-1), readFileSync(path));
+        state.files.set(basename(path), readFileSync(path));
       }
     }
     if (args[1] === 'edit') {
