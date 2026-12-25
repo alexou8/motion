@@ -113,8 +113,14 @@ describe('text beside the date Brightspace shows', () => {
     expect(verdict.due.iso).toBe(OCT_14_NIGHT);
   });
 
-  it('is agreement when they match', () => {
-    expect(after('Lab 3 Circuits is due October 16, 2026.')).toMatchObject({ state: 'agreed', due: { iso: '2026-10-17T03:59:00.000Z' } });
+  it('is agreement when they give the same time', () => {
+    expect(after('Lab 3 Circuits is due October 16, 2026 at 11:59 PM.')).toMatchObject({ state: 'agreed', due: { iso: '2026-10-17T03:59:00.000Z' } });
+  });
+
+  it('is no conflict when it gives only the day, but leaves the missing zone in question', () => {
+    const verdict = after('Lab 3 Circuits is due October 16, 2026.');
+    expect(verdict.groups).toHaveLength(1);
+    expect(verdict).toMatchObject({ state: 'uncertain', caveats: ['no-zone'], due: { iso: '2026-10-17T03:59:00.000Z' } });
   });
 
   it('never applies a weak match, and offers it only when it says something new', () => {

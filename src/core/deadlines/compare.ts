@@ -1,5 +1,5 @@
 import type { DueDate } from '../domain';
-import { civilTime, usableZone } from './civil';
+import { civilTime, statedClock } from './civil';
 
 /**
  * How two stated dates relate.
@@ -23,7 +23,7 @@ export const isDated = (due: DueDate): due is Dated => due.iso !== null;
 
 /** The calendar day a date-only value names, in the zone it was read in. */
 export function civilDayOf(due: Dated, timeZone: string): number {
-  return civilTime(due.iso, usableZone(due.timeZone, timeZone)).day;
+  return civilTime(due.iso, statedClock(due, timeZone)).day;
 }
 
 export function relate(a: Dated, b: Dated, timeZone: string): DateRelation {
@@ -31,7 +31,7 @@ export function relate(a: Dated, b: Dated, timeZone: string): DateRelation {
     return civilDayOf(a, timeZone) === civilDayOf(b, timeZone) ? 'same' : 'different';
   if (a.timeAssumed || b.timeAssumed) {
     const [dateOnly, exact] = a.timeAssumed ? [a, b] : [b, a];
-    const zone = usableZone(dateOnly.timeZone, timeZone);
+    const zone = statedClock(dateOnly, timeZone);
     const day = civilDayOf(dateOnly, timeZone);
     const at = civilTime(exact.iso, zone);
     // Midnight closing a day belongs to the day it closes.
@@ -41,7 +41,7 @@ export function relate(a: Dated, b: Dated, timeZone: string): DateRelation {
   if (gap < MINUTE) return 'same';
   if (gap === MINUTE) {
     const later = Date.parse(a.iso) > Date.parse(b.iso) ? a : b;
-    return civilTime(later.iso, usableZone(later.timeZone, timeZone)).minute === 0 ? 'midnight' : 'same';
+    return civilTime(later.iso, statedClock(later, timeZone)).minute === 0 ? 'midnight' : 'same';
   }
   const oneStatesItsZone = (a.zoneEvidence === 'explicit') !== (b.zoneEvidence === 'explicit');
   const minutes = gap / MINUTE;
@@ -69,17 +69,27 @@ export function restates(a: Dated, b: Dated, timeZone: string): boolean {
 export function isStartOfDaySlip(a: Dated, b: Dated, timeZone: string): boolean {
   if (a.timeAssumed || b.timeAssumed) return false;
   const [first, second] = Date.parse(a.iso) <= Date.parse(b.iso) ? [a, b] : [b, a];
-  const start = civilTime(first.iso, usableZone(first.timeZone, timeZone));
-  const end = civilTime(second.iso, usableZone(second.timeZone, timeZone));
+  const start = civilTime(first.iso, statedClock(first, timeZone));
+  const end = civilTime(second.iso, statedClock(second, timeZone));
   return start.day === end.day && start.minute === 0 && end.minute >= 23 * 60;
 }
 
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
 
-/** Whether two dates were read off different clocks. Zones that agree at both moments are one clock. */
+/**
+ * Whether two dates were read off different clocks. Zones that agree at both
+ * moments are one clock. So are two that are each as far from the student's own
+ * clock when they apply, which is what EDT before a change and EST after it are.
+ */
 function differentClocks(a: Dated, b: Dated, timeZone: string): boolean {
-  const [one, other] = [usableZone(a.timeZone, timeZone), usableZone(b.timeZone, timeZone)];
-  return [a.iso, b.iso].some((iso) => civilTime(iso, one).minute !== civilTime(iso, other).minute);
+  const [one, other] = [statedClock(a, timeZone), statedClock(b, timeZone)];
+  if (![a.iso, b.iso].some((iso) => civilTime(iso, one).minute !== civilTime(iso, other).minute)) return false;
+  const reading = (iso: string, zone: string) => {
+    const { day, minute } = civilTime(iso, zone);
+    return day * 24 * 60 + minute;
+  };
+  const ahead = (iso: string, zone: string) => reading(iso, zone) - reading(iso, timeZone);
+  return ahead(a.iso, one) !== ahead(b.iso, other);
 }
 
 /**
@@ -88,8 +98,8 @@ function differentClocks(a: Dated, b: Dated, timeZone: string): boolean {
  * student sees both dates on their own, so the time between them is stated.
  */
 export function describeGap(a: Dated, b: Dated, timeZone: string): string {
-  const from = civilTime(a.iso, usableZone(a.timeZone, timeZone));
-  const to = civilTime(b.iso, usableZone(b.timeZone, timeZone));
+  const from = civilTime(a.iso, statedClock(a, timeZone));
+  const to = civilTime(b.iso, statedClock(b, timeZone));
   const days = Math.abs(from.day - to.day);
   const elapsed = Math.round(Math.abs(Date.parse(a.iso) - Date.parse(b.iso)) / MINUTE);
   if (!a.timeAssumed && !b.timeAssumed && differentClocks(a, b, timeZone)) {

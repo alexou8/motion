@@ -76,13 +76,27 @@ describe('agreement', () => {
     expect(verdict.due.iso).toBe(OCT_14);
   });
 
-  it('lets a bare date agree with a time on that day, and uses the time', () => {
+  it('lets a bare date agree with a time on that day, and uses the time, without vouching for its zone', () => {
     const verdict = reconcileDeadline(visits(
       read('content', 'due October 14, 2026', SEP_1),
       read('assignment-page', 'Due Oct 14, 2026 5:00 PM', SEP_1),
     ), at(SEP_5));
-    expect(verdict.state).toBe('agreed');
+    expect(verdict.groups).toHaveLength(1);
     expect(verdict.due.iso).toBe('2026-10-14T21:00:00.000Z');
+    // Nobody else gave 5:00 PM, so nobody has settled whose 5:00 PM it is.
+    expect(verdict).toMatchObject({ state: 'uncertain', caveats: ['no-zone'] });
+  });
+
+  it.each([
+    ['a second source gives the same time', 'Due Oct 14, 2026 5:00 PM'],
+    ['the time names its zone', null],
+  ])('calls a bare date and a time agreed once %s', (_what, second) => {
+    const verdict = reconcileDeadline(visits(
+      read('content', 'due October 14, 2026', SEP_1),
+      read('assignment-page', `Due Oct 14, 2026 5:00 PM${second ? '' : ' America/Toronto'}`, SEP_1),
+      ...(second ? [read('calendar', second, SEP_1)] : []),
+    ), at(SEP_5));
+    expect(verdict).toMatchObject({ state: 'agreed', due: { iso: '2026-10-14T21:00:00.000Z' } });
   });
 
   it('does not let a bare date hide two different times on the same day', () => {
@@ -353,6 +367,34 @@ describe('the student decides', () => {
     );
     expect(reconcileDeadline(task, at(SEP_5)).due.iso).toBe('2026-10-16T21:00:00.000Z');
     expect(reconcileDeadline(choose(task, 'announcement'), at(SEP_5)).due.iso).toBe('2026-10-16T22:00:00.000Z');
+  });
+
+  describe('between an unzoned time and two stated ones it could each be', () => {
+    const three = () => visits(
+      read('assignment-page', 'Due Oct 16, 2026 6:00 AM', SEP_1),
+      read('calendar', 'Due 2026-10-16T12:00:00Z', SEP_1),
+      read('announcement', 'due 2026-10-16T11:00:00Z', SEP_1),
+    );
+
+    it.each<[DeadlineSource, string, DeadlineSource[]]>([
+      ['assignment-page', '2026-10-16T10:00:00.000Z', ['calendar']],
+      ['calendar', '2026-10-16T12:00:00.000Z', ['announcement']],
+      ['announcement', '2026-10-16T11:00:00.000Z', ['calendar']],
+    ])('settles the question when the student picks the %s', (source, iso, overruled) => {
+      const verdict = reconcileDeadline(choose(three(), source), at(SEP_5));
+      expect(verdict.groups).toHaveLength(1);
+      expect(verdict).toMatchObject({ decidedByStudent: true, due: { iso } });
+      expect(verdict.state).not.toBe('conflict');
+      expect(verdict.setAside.map(({ reading, reason }) => [reading.source, reason])).toEqual(overruled.map((name) => [name, 'overruled']));
+    });
+
+    it('is asked again only when the course says something new', () => {
+      const decided = choose(three(), 'assignment-page');
+      const repeated = applyReadings(decided, [read('calendar', 'Due 2026-10-16T12:00:00Z', SEP_8)], at(SEP_8));
+      expect(reconcileDeadline(repeated, at(SEP_8)).state).not.toBe('conflict');
+      const moved = applyReadings(decided, [read('calendar', 'Due 2026-10-19T12:00:00Z', SEP_8)], at(SEP_8));
+      expect(reconcileDeadline(moved, at(SEP_8)).state).toBe('conflict');
+    });
   });
 
   it('leaves no date behind when the only one is withdrawn', () => {

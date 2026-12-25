@@ -21,7 +21,7 @@ network, no clock of its own.
 
 | Verdict | Meaning |
 | --- | --- |
-| Agreed | Every current source gives the same date |
+| Agreed | Every current source gives the same date, and the time zone is stated or two sources give the same time |
 | Conflict | Current sources differ; the verdict says which and by how much |
 | Moved | One source changed its date; both dates and the time it was noticed are kept |
 | Uncertain | Only a date without a time, no time zone, or an ambiguous format |
@@ -35,8 +35,12 @@ explained away as a time zone mix-up. Undoing the only date leaves none.
 Two times a few hours apart count as one deadline only when exactly one of them
 names a zone. That is a guess about a pair, so it is not carried further: it does
 not join two stated times that differ, and does not make a new LMS date a repeat
-of one the student replaced. When two dates were read off different clocks, the
-gap is given as elapsed time instead of calendar days.
+of one the student replaced. Choosing a time that could be either of two stated
+ones settles on the group it was shown in; the date shown apart from it is set
+aside. A source that gives only a day agrees with a time on that day but says
+nothing about its zone, so the missing zone stays in question. When two dates were
+read off different clocks, the gap is given as elapsed time instead of calendar
+days. A stated offset or abbreviation is a clock of its own: `+00:00` is `Z`.
 
 **Text.** Dates in a syllabus, announcement or instructions are applied only
 when a sentence has one date, wording that says it is a deadline, and one task

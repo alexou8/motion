@@ -1,5 +1,5 @@
 import type { CourseTask, DeadlineReading, DeadlineSource, DueDate } from '../domain';
-import { civilTime, endOfCivilDay, usableZone } from './civil';
+import { civilTime, endOfCivilDay, statedClock, usableZone } from './civil';
 import { agree, describeGap, isDated, isStartOfDaySlip, relate, restates } from './compare';
 import { isStructured, ledgerOf } from './ledger';
 
@@ -190,7 +190,7 @@ function caveatsFor(members: DatedReading[], timeZone: string): Caveat[] {
   if (lead.due.timeAssumed) caveats.push('date-only');
   if (!members.some((entry) => entry.due.zoneEvidence === 'explicit')) caveats.push('no-zone');
   if (members.some((entry) => relate(lead.due, entry.due, timeZone) === 'zone')) caveats.push('zone-mismatch');
-  if (!lead.due.timeAssumed && civilTime(lead.due.iso, usableZone(lead.due.timeZone, timeZone)).minute === 0)
+  if (!lead.due.timeAssumed && civilTime(lead.due.iso, statedClock(lead.due, timeZone)).minute === 0)
     caveats.push('midnight');
   if (!members.some((entry) => /\b\d{4}\b/.test(entry.due.raw)) && members.every((entry) => entry.due.confidence !== 'high'))
     caveats.push('year-inferred');
@@ -252,15 +252,24 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
   });
 
   if (decision && chosen) {
+    const weighed = (entry: DatedReading) => entry.id === chosen.id || decision.basis.includes(entry.id);
+    // The student chose between groups, so what they settled on is the group. An
+    // unzoned time could be either of two stated ones; choosing it still leaves
+    // the one shown apart from it overruled.
+    const settledOn = group(live.filter(weighed), chosen.id, options)
+      .find(({ readings: members }) => members.some((entry) => entry.id === chosen.id))!.readings;
     const considered = all.filter((entry) => decision.basis.includes(entry.id));
     live = live.filter((entry) => {
-      if (entry.id === chosen.id || sameDeadline(entry, chosen, timeZone)) return true;
+      if (settledOn.includes(entry)) return true;
       // Overruled if it was on screen when the student decided, or if it is an
       // LMS field repeating an LMS date they had already overruled. One that
       // could be that date in another zone is a new date until proven otherwise.
+      const same = sameDeadline(entry, chosen, timeZone);
       const overruled =
         decision.basis.includes(entry.id) ||
-        (isStructured(entry.source) && considered.some((known) => isStructured(known.source) && restates(known.due, entry.due, timeZone)));
+        (isStructured(entry.source) && !restates(entry.due, chosen.due, timeZone) && considered.some((known) =>
+          isStructured(known.source) && !(same && settledOn.includes(known)) && restates(known.due, entry.due, timeZone)));
+      if (!overruled && same) return true;
       if (overruled) setAside.push({ reading: entry, reason: 'overruled' });
       return !overruled;
     });
@@ -284,8 +293,9 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
   if (weaker.some((entry) => !agree(entry.due, driver.due, timeZone))) caveats.push('weaker-reading');
 
   // Two sources giving the same time is agreement even if neither names a
-  // zone; one source on its own is not.
-  const independent = new Set(leading.readings.map((entry) => entry.channel)).size;
+  // zone; one source on its own is not. A bare date gives no time, so it says
+  // nothing about whose clock the other source meant.
+  const independent = new Set(leading.readings.filter((entry) => !entry.due.timeAssumed).map((entry) => entry.channel)).size;
   const doubts = caveats.filter((caveat) => caveat !== 'midnight' && !(caveat === 'no-zone' && independent > 1));
 
   const first = groups[0]!;

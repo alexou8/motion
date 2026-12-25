@@ -6,6 +6,9 @@
  * the wrong day. Everything here works on wall-clock parts for that reason.
  */
 
+import type { DueDate } from '../domain';
+import { fixedOffsetOf } from '../parse/dueDate';
+
 export interface CivilTime {
   /** Days since the epoch, as a calendar date with no zone attached. */
   day: number;
@@ -36,6 +39,27 @@ export function usableZone(timeZone: string | undefined, fallback: string): stri
   try {
     formatter(timeZone);
     return timeZone;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * The clock a date was written on, for comparing it with another. Unlike
+ * `usableZone`, which picks a zone to show dates in, this keeps a stated offset
+ * or abbreviation: "+00:00" is the same clock as "Z".
+ */
+export function statedClock(due: Pick<DueDate, 'timeZone'>, fallback: string): string {
+  const minutes = due.timeZone === undefined ? null : fixedOffsetOf(due.timeZone);
+  if (minutes === null) return usableZone(due.timeZone, fallback);
+  if (minutes === 0) return 'UTC';
+  const [hours, rest] = [Math.trunc(Math.abs(minutes) / 60), Math.abs(minutes) % 60];
+  const two = (value: number) => String(value).padStart(2, '0');
+  // `Etc/GMT` names count the other way. Offsets with minutes need Chrome 119.
+  const zone = rest === 0 ? `Etc/GMT${minutes < 0 ? '+' : '-'}${hours}` : `${minutes < 0 ? '-' : '+'}${two(hours)}:${two(rest)}`;
+  try {
+    formatter(zone);
+    return zone;
   } catch {
     return fallback;
   }

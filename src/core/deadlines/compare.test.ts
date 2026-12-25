@@ -58,9 +58,22 @@ describe('describeGap', () => {
     ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-18T23:59:00Z', '3 days 20 hours'],
     // Two zones on the same clock are one zone.
     ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-21T23:59:00-04:00', '7 days'],
+    // However a page writes UTC, or any other stated clock, the gap is the same.
+    ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-18T23:59:00+00:00', '3 days 20 hours'],
+    ['Due Oct 14, 2025 11:59 PM', 'Due Oct 18, 2025 11:59 PM UTC+0', '3 days 20 hours'],
+    ['Due Oct 14, 2025 11:59 PM', 'Due Oct 18, 2025 11:59 PM PDT', '4 days 3 hours'],
+    ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-18T23:59:00+05:30', '3 days 14 hours 30 minutes'],
+    ['Due 2025-10-14T23:59:00+00:00', 'Due 2025-10-18T23:59:00Z', '4 days'],
+    // EDT and EST are one clock that changed over in between, as are the unzoned time and EST.
+    ['Due Oct 28, 2025 11:59 PM EDT', 'Due Nov 4, 2025 11:59 PM EST', '7 days'],
+    ['Due Oct 28, 2025 11:59 PM', 'Due Nov 4, 2025 11:59 PM EST', '7 days'],
   ])('%s to %s is %s', (left, right, expected) => {
     expect(describeGap(due(left), due(right), TZ)).toBe(expected);
   });
+});
+
+it('does not split EDT and EST for a student in another zone', () => {
+  expect(describeGap(due('Due Oct 28, 2025 11:59 PM EDT'), due('Due Nov 4, 2025 11:59 PM EST'), 'America/Vancouver')).toBe('7 days');
 });
 
 describe('civil time', () => {

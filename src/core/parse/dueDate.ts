@@ -172,6 +172,13 @@ function parseOffset(value: string): number | null {
   return sign * (hours * 60 + minutes);
 }
 
+/** Minutes from UTC for a zone this parser recorded as an offset or an abbreviation, or null for a named zone. */
+export function fixedOffsetOf(timeZone: string): number | null {
+  if (Object.hasOwn(ZONE_OFFSETS, timeZone)) return ZONE_OFFSETS[timeZone] ?? null;
+  const offset = /^UTC([+-]\d{1,2}(?::?\d{2})?)$/.exec(timeZone)?.[1];
+  return offset === undefined ? null : parseOffset(offset);
+}
+
 /**
  * Whether `timeZone` is an IANA zone this runtime knows. Ordinary prose such as
  * "Pass/Fail" or "and/or" has the same shape as `America/Toronto`, and an
