@@ -27,6 +27,63 @@ export function planTree(files, previousPaths) {
   ];
 }
 
+/** What GitHub has already done with a commit, by the status of its latest Pages build. */
+const HANDLED = new Set(['queued', 'building', 'built']);
+
+/**
+ * Brings the branch and the Pages site to this build. Each step checks what is
+ * already there, so a run that failed part-way can simply be repeated: files
+ * that match skip the commit, never the deployment.
+ */
+export async function release(files, { api, optional }) {
+  const pages = await optional('pages');
+  if (pages && (pages.source?.branch !== 'gh-pages' || pages.source?.path !== '/'))
+    throw new Error(
+      'Existing Pages configuration differs; preserve it and choose a deployment target explicitly.',
+    );
+  const previous = await optional('git/ref/heads/gh-pages');
+  const parent = previous ? await api(`git/commits/${previous.object.sha}`) : null;
+  const before = parent ? await api(`git/trees/${parent.tree.sha}?recursive=1`) : { tree: [] };
+  if (before.truncated) throw new Error('The gh-pages tree is too large to compare.');
+
+  const blobs = [];
+  for (const { path, content } of files) {
+    const blob = await api('git/blobs', 'POST', { content, encoding: 'base64' });
+    blobs.push({ path, sha: blob.sha });
+  }
+  const tree = await api('git/trees', 'POST', {
+    tree: planTree(
+      blobs,
+      before.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path),
+    ),
+    ...(parent ? { base_tree: parent.tree.sha } : {}),
+  });
+
+  let head = previous?.object.sha;
+  const committed = tree.sha !== parent?.tree.sha;
+  if (committed) {
+    const commit = await api('git/commits', 'POST', {
+      message: 'Publish Motion site',
+      tree: tree.sha,
+      parents: previous ? [previous.object.sha] : [],
+    });
+    head = commit.sha;
+    if (previous) await api('git/refs/heads/gh-pages', 'PATCH', { sha: head, force: false });
+    else await api('git/refs', 'POST', { ref: 'refs/heads/gh-pages', sha: head });
+  }
+
+  if (!pages) {
+    await api('pages', 'POST', { source: { branch: 'gh-pages', path: '/' }, build_type: 'legacy' });
+    return { head, committed, deployment: 'created' };
+  }
+  const latest = await optional('pages/builds/latest');
+  if (latest?.commit === head && HANDLED.has(latest.status))
+    return { head, committed, deployment: latest.status };
+  // Ask for the build explicitly: a push made with a workflow token may not start one.
+  await api('pages/builds', 'POST', {});
+  return { head, committed, deployment: 'requested' };
+}
+
 async function publish() {
   const policy = await readFile('docs/PRIVACY.md', 'utf8');
   if ((await readFile(join(site, 'privacy.md'), 'utf8')) !== policy)
@@ -61,47 +118,12 @@ async function publish() {
   };
 
   try {
-    const pages = await optional('pages');
-    if (pages && (pages.source?.branch !== 'gh-pages' || pages.source?.path !== '/'))
-      throw new Error(
-        'Existing Pages configuration differs; preserve it and choose a deployment target explicitly.',
-      );
-    const previous = await optional('git/ref/heads/gh-pages');
-    const parent = previous ? await api(`git/commits/${previous.object.sha}`) : null;
-    const before = parent ? await api(`git/trees/${parent.tree.sha}?recursive=1`) : { tree: [] };
-    if (before.truncated) throw new Error('The gh-pages tree is too large to compare.');
-
     const files = [];
-    for (const path of paths) {
-      const content = (await readFile(join(site, path))).toString('base64');
-      const blob = await api('git/blobs', 'POST', { content, encoding: 'base64' });
-      files.push({ path, sha: blob.sha });
-    }
-    const entries = planTree(
-      files,
-      before.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path),
-    );
-    const tree = await api('git/trees', 'POST', {
-      tree: entries,
-      ...(parent ? { base_tree: parent.tree.sha } : {}),
-    });
-    if (parent && tree.sha === parent.tree.sha) {
-      console.log('The published site is already up to date.');
-      return;
-    }
-    const commit = await api('git/commits', 'POST', {
-      message: 'Publish Motion site',
-      tree: tree.sha,
-      parents: previous ? [previous.object.sha] : [],
-    });
-    if (previous) await api('git/refs/heads/gh-pages', 'PATCH', { sha: commit.sha, force: false });
-    else await api('git/refs', 'POST', { ref: 'refs/heads/gh-pages', sha: commit.sha });
-    // Ask for the build explicitly: a push made with a workflow token may not start one.
-    if (!pages)
-      await api('pages', 'POST', { source: { branch: 'gh-pages', path: '/' }, build_type: 'legacy' });
-    else await api('pages/builds', 'POST', {});
+    for (const path of paths)
+      files.push({ path, content: (await readFile(join(site, path))).toString('base64') });
+    const { head, committed, deployment } = await release(files, { api, optional });
     console.log(
-      `Published the site to gh-pages (${commit.sha}). Verify https://alexou8.github.io/motion/ and https://alexou8.github.io/motion/privacy.html after Pages finishes building.`,
+      `${committed ? 'Published the site to' : 'The files already match'} gh-pages (${head}). Pages build: ${deployment}. Verify https://alexou8.github.io/motion/ and https://alexou8.github.io/motion/privacy.html after Pages finishes building.`,
     );
   } finally {
     await rm(temp, { recursive: true, force: true });
