@@ -435,6 +435,12 @@ describe('owned navigation and session groups', () => {
     expect(api._state.session[NAVIGATION_MARKERS_KEY]).toBeUndefined();
   });
 
+  it('knows where a tab is going before its page has started to load', async () => {
+    // Chrome leaves `url` empty until the first response and says where it is going in `pendingUrl`.
+    api._state.tabs.push({ id: 5, url: '', pendingUrl: 'https://x.brightspace.com/a' } as never);
+    expect(await new ChromeTabs().get(5)).toMatchObject({ url: 'https://x.brightspace.com/a' });
+  });
+
   it('ensures a titled session group through the free helper', async () => {
     const tabs = new ChromeTabs();
     const opened = await tabs.open('https://x.brightspace.com/a', 'op-a');

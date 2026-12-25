@@ -1,7 +1,7 @@
 import { appendActivity, releaseTab, type AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { sessionRepository, updateSession } from '@/core/storage/repositories';
-import { ChromeTabs, NAVIGATION_MARKERS_KEY, type LiveTab, type TabsCapability } from '@/platform/tabs';
+import { ChromeTabs, NAVIGATION_MARKERS_KEY, isOpeningLoad, type LiveTab, type TabsCapability } from '@/platform/tabs';
 
 const TAB_GROUP_ID_NONE = -1;
 
@@ -120,7 +120,8 @@ export async function onTabUpdated(
   tab: chrome.tabs.Tab,
 ): Promise<void> {
   const navigated = changeInfo.url !== undefined;
-  const motionNavigation = navigated ? await consumeNavigationMarker(tabId) : false;
+  const motionNavigation = changeInfo.url !== undefined
+    && ((await consumeNavigationMarker(tabId)) || (await isOpeningLoad(tabId, changeInfo.url)));
   if (changeInfo.groupId === undefined && !navigated) return;
 
   const { db, records } = await sessions();

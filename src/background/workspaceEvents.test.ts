@@ -146,6 +146,23 @@ describe('workspace ownership events', () => {
     expect(sessionStore[NAVIGATION_MARKERS_KEY]).toEqual({});
   });
 
+  it('does not take the first load of a tab Motion opened for the student navigating', async () => {
+    await putSession(makeSession({ workspace: {
+      groupId: 100, groupTitle: 'Motion · CP363 · Assignment 2', sessionKey: 'session-1',
+      ownedTabIds: [7], adoptedTabIds: [], releasedTabIds: [],
+    } }));
+    sessionStore['motion:op:step-1'] = 7;
+    const load = (url: string) => onTabUpdated(7, { url }, { id: 7, groupId: 100, url } as chrome.tabs.Tab);
+
+    await load('https://mylearningspace.wlu.ca/page?motion_op=step-1');
+    expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [7], adoptedTabIds: [] });
+
+    // A marker for some other tab proves nothing about this one.
+    sessionStore['motion:op:step-2'] = 8;
+    await load('https://mylearningspace.wlu.ca/page?motion_op=step-2');
+    expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+  });
+
   it('closes only same-session owned tabs and leaves adopted tabs', async () => {
     const tabs = new FakeTabs();
     tabs.currentSession = 'session-1';

@@ -94,6 +94,14 @@ export function operationIdOf(url: string | undefined): string | null {
   }
 }
 
+/** True when `url` is the address Motion itself opened this tab with, in this browser session. */
+export async function isOpeningLoad(tabId: number, url: string): Promise<boolean> {
+  const operationId = operationIdOf(url);
+  if (operationId === null) return false;
+  const key = operationKey(operationId);
+  return (await chrome.storage.session.get(key))[key] === tabId;
+}
+
 /**
  * Records a navigation before asking Chrome to perform it. The marker is
  * consumed by the workspace event handler when the resulting URL event
@@ -308,9 +316,11 @@ export class ChromeTabs implements TabsCapability {
 
   async get(tabId: number): Promise<LiveTab | null> {
     const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-    if (!tab?.url) return null;
+    // `url` is empty until a new tab's first response; `pendingUrl` says where it is going.
+    const url = tab?.url || tab?.pendingUrl;
+    if (!tab || !url) return null;
     return {
-      url: tab.url,
+      url,
       title: tab.title ?? '',
       groupId: tab.groupId === undefined || tab.groupId === TAB_GROUP_ID_NONE ? null : tab.groupId,
       ...(tab.windowId === undefined ? {} : { windowId: tab.windowId }),
