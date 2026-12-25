@@ -131,6 +131,12 @@ export const workflowSchema = z.object({
   /** Resume point, by stable id. Null once nothing remains. */
   currentStepId: z.string().nullable().default(null),
   lease: leaseSchema.nullable().default(null),
+  /**
+   * How many times this workflow has been claimed, ever. Leases come and go;
+   * this only rises, so no two claims can share a generation and a run from
+   * before a pause can never pass for the one after it.
+   */
+  claimSeq: z.number().int().nonnegative().default(0),
   /** When a retry is due. Scheduled with chrome.alarms, never setTimeout. */
   retryAt: z.string().datetime().nullable().default(null),
   tabGroupId: z.number().int().nullable().default(null),

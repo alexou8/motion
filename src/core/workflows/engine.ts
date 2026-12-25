@@ -192,14 +192,15 @@ export class WorkflowEngine {
       if (!claimed) return this.store.get(workflowId);
 
       const workflow = claimed;
+      const generation = workflow.lease?.generation ?? 0;
       const step = this.currentStep(workflow);
       if (!step) {
-        await this.finish(workflowId, 'completed');
+        await this.finish(workflowId, generation, 'completed');
         return this.store.get(workflowId);
       }
 
-      const halted = await this.runStep(workflow, step);
-      await this.release(workflowId);
+      const halted = await this.runStep(workflow, step, generation);
+      await this.release(workflowId, generation);
       if (halted) break;
     }
     return this.store.get(workflowId);
@@ -225,9 +226,11 @@ export class WorkflowEngine {
         return null;
       }
 
-      const generation = (current.lease?.generation ?? 0) + 1;
+      // Rows from before `claimSeq` only have the lease to count from.
+      const generation = Math.max(current.claimSeq, current.lease?.generation ?? 0) + 1;
       return {
         ...current,
+        claimSeq: generation,
         status: current.status === 'queued' ? 'running' : current.status,
         lease: {
           owner: this.ownerId,
@@ -245,9 +248,10 @@ export class WorkflowEngine {
     return claimed;
   }
 
-  private async release(workflowId: string): Promise<void> {
+  /** Two runs in one worker share an owner id, so only the claim identifies one. */
+  private async release(workflowId: string, generation: number): Promise<void> {
     await this.store.update(workflowId, (current) =>
-      current.lease?.owner === this.ownerId
+      current.lease?.generation === generation
         ? { ...current, lease: null, updatedAt: this.now().toISOString() }
         : null,
     );
@@ -259,7 +263,7 @@ export class WorkflowEngine {
   }
 
   /** @returns true when the workflow should stop for now. */
-  private async runStep(workflow: Workflow, step: WorkflowStep): Promise<boolean> {
+  private async runStep(workflow: Workflow, step: WorkflowStep, generation: number): Promise<boolean> {
     // The integrity boundary, checked before anything else can influence it —
     // in particular, before any approval record is read. A forbidden action
     // (statically, or because the step's target is a restricted assessment
@@ -271,13 +275,13 @@ export class WorkflowEngine {
       allowedConfigurable: policyCtx.allowedConfigurable,
     });
     if (decision.decision === 'forbid') {
-      await this.failStep(workflow.id, step.id, decision.reason);
+      await this.failStep(workflow.id, step.id, generation, decision.reason);
       return true;
     }
 
     const capability = this.capabilities.get(step.action);
     if (!capability) {
-      await this.failStep(workflow.id, step.id, `No capability for "${step.action}".`);
+      await this.failStep(workflow.id, step.id, generation, `No capability for "${step.action}".`);
       return true;
     }
 
@@ -286,13 +290,13 @@ export class WorkflowEngine {
       const gate = await this.checkApproval(
         workflow,
         step,
+        generation,
         decision.decision === 'needs-fresh-approval' ? 'fresh-confirmation' : 'configurable',
       );
       if (gate.outcome !== 'proceed') return gate.outcome === 'halt' ? true : false; // 'denied': moved on, keep going
       consumedApprovalId = gate.approvalId;
     }
 
-    const generation = workflow.lease?.generation ?? 0;
     const attempt = step.attempt + 1;
     const intentKey = `${workflow.id}:${step.id}:${attempt}`;
     const needsIntent = typeof capability.reconcile === 'function';
@@ -447,13 +451,15 @@ export class WorkflowEngine {
     });
 
     if (updated) this.onChange(updated);
-    if (!exhausted) this.scheduleRetry(workflowId, retryAt);
+    // A run that no longer holds the claim has nothing to retry.
+    if (updated && !exhausted) this.scheduleRetry(workflowId, retryAt);
     return true;
   }
 
-  private async failStep(workflowId: string, stepId: string, message: string): Promise<void> {
+  private async failStep(workflowId: string, stepId: string, generation: number, message: string): Promise<void> {
     const now = this.now().toISOString();
     const updated = await this.store.update(workflowId, (current) => {
+      if (current.lease?.generation !== generation) return null;
       const next = this.patchStep(current, stepId, (s) => ({
         ...s,
         status: 'failed',
@@ -468,6 +474,7 @@ export class WorkflowEngine {
   private async checkApproval(
     workflow: Workflow,
     step: WorkflowStep,
+    generation: number,
     tier: 'configurable' | 'fresh-confirmation',
   ): Promise<{ outcome: 'proceed'; approvalId: string } | { outcome: 'halt' | 'denied' }> {
     const now = this.now();
@@ -481,11 +488,11 @@ export class WorkflowEngine {
         const usable = isApprovalUsable(existing, now, { targetDigest: digest, stepAttempt: attempt });
         if (usable.usable) return { outcome: 'proceed', approvalId: existing.id };
         if (existing.status === 'denied') {
-          await this.skipStep(workflow.id, step.id, 'Declined.');
+          await this.skipStep(workflow.id, step.id, generation, 'Declined.');
           return { outcome: 'denied' };
         }
         if (existing.status === 'pending') {
-          await this.park(workflow.id, step.id, 'awaiting-approval');
+          await this.park(workflow.id, step.id, generation, 'awaiting-approval');
           return { outcome: 'halt' };
         }
         // Approved but stale/consumed/retargeted, or already expired: mark it
@@ -518,7 +525,8 @@ export class WorkflowEngine {
     };
     await this.approvals.save(approval);
 
-    await this.store.update(workflow.id, (current) => {
+    const parked = await this.store.update(workflow.id, (current) => {
+      if (current.lease?.generation !== generation) return null;
       const next = this.patchStep(current, step.id, (s) => ({
         ...s,
         status: 'awaiting-approval',
@@ -530,6 +538,8 @@ export class WorkflowEngine {
         updatedAt: now.toISOString(),
       };
     });
+    // Nothing is waiting on this question any more, so it must not be asked.
+    if (!parked) await this.approvals.save({ ...approval, status: 'expired' });
     return { outcome: 'halt' };
   }
 
@@ -560,9 +570,10 @@ export class WorkflowEngine {
     return this.advance(approval.workflowId);
   }
 
-  private async park(workflowId: string, stepId: string, status: WorkflowStatus): Promise<void> {
+  private async park(workflowId: string, stepId: string, generation: number, status: WorkflowStatus): Promise<void> {
     const now = this.now().toISOString();
     await this.store.update(workflowId, (current) => {
+      if (current.lease?.generation !== generation) return null;
       const next = this.patchStep(current, stepId, (s) => ({
         ...s,
         status: status === 'awaiting-approval' ? 'awaiting-approval' : 'awaiting-permission',
@@ -571,9 +582,10 @@ export class WorkflowEngine {
     });
   }
 
-  private async skipStep(workflowId: string, stepId: string, reason: string): Promise<void> {
+  private async skipStep(workflowId: string, stepId: string, generation: number, reason: string): Promise<void> {
     const now = this.now().toISOString();
     const updated = await this.store.update(workflowId, (current) => {
+      if (current.lease?.generation !== generation) return null;
       const next = this.patchStep(current, stepId, (s) => ({
         ...s,
         status: 'skipped',
@@ -651,15 +663,13 @@ export class WorkflowEngine {
     );
   }
 
-  private async finish(workflowId: string, status: WorkflowStatus): Promise<void> {
+  private async finish(workflowId: string, generation: number, status: WorkflowStatus): Promise<void> {
     const now = this.now().toISOString();
-    const updated = await this.store.update(workflowId, (current) => ({
-      ...current,
-      status,
-      lease: null,
-      currentStepId: null,
-      updatedAt: now,
-    }));
+    const updated = await this.store.update(workflowId, (current) =>
+      current.lease?.generation === generation
+        ? { ...current, status, lease: null, currentStepId: null, updatedAt: now }
+        : null,
+    );
     if (updated) this.onChange(updated);
   }
 

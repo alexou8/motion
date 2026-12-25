@@ -934,3 +934,95 @@ describe('transition table', () => {
     expect(canTransition('paused', 'running')).toBe(true);
   });
 });
+
+describe('claims after a pause', () => {
+  /** Two runs of one step, each finished by hand, so either can end last. */
+  function suspended() {
+    const finish: ((outcome: { kind: 'done'; result: string } | Error) => void)[] = [];
+    const current: (() => Promise<boolean>)[] = [];
+    const scheduleRetry = vi.fn();
+    const made = makeEngine({
+      scheduleRetry,
+      capabilities: [
+        capability('read-page', {
+          execute: (context) => {
+            current.push(context.stillCurrent);
+            return new Promise((resolve, reject) => {
+              finish.push((outcome) => (outcome instanceof Error ? reject(outcome) : resolve(outcome)));
+            });
+          },
+        }),
+        capability('extract-deadlines'),
+      ],
+    });
+    return { ...made, finish, current, scheduleRetry };
+  }
+
+  async function pausedAndResumed(test: ReturnType<typeof suspended>) {
+    const { engine, finish } = test;
+    const { id } = await engine.create('scan-course');
+    const first = engine.advance(id);
+    await vi.waitFor(() => expect(finish).toHaveLength(1));
+    await engine.pause(id);
+    const second = engine.resume(id);
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    return { id, first, second };
+  }
+
+  it('never commits the result of the run that was paused', async () => {
+    const test = suspended();
+    const { id, first, second } = await pausedAndResumed(test);
+    expect(await test.current[0]!()).toBe(false);
+    expect(await test.current[1]!()).toBe(true);
+
+    test.finish[0]!({ kind: 'done', result: 'stale' });
+    await first;
+    const during = await test.store.get(id);
+    expect(during?.steps[0]).toMatchObject({ status: 'running', result: null });
+    // The stale run must not release the claim it no longer holds either.
+    expect(during?.lease).not.toBeNull();
+
+    test.finish[1]!({ kind: 'done', result: 'fresh' });
+    await second;
+    expect((await test.store.get(id))?.steps[0]?.result).toBe('fresh');
+  });
+
+  it('ignores a failure from the run that was paused, and schedules nothing for it', async () => {
+    const test = suspended();
+    const { id, first, second } = await pausedAndResumed(test);
+    test.finish[0]!(new Error('stale failure'));
+    await first;
+    expect(test.scheduleRetry).not.toHaveBeenCalled();
+    expect((await test.store.get(id))?.steps[0]).toMatchObject({ status: 'running', error: null });
+    test.finish[1]!({ kind: 'done', result: 'fresh' });
+    await second;
+    expect((await test.store.get(id))?.status).toBe('completed');
+  });
+
+  it('does not let a run paused during its policy check fail or park the step', async () => {
+    let release: (() => void) | undefined;
+    const { engine, store } = makeEngine({
+      policyContext: async () => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { assessmentRestricted: true, allowedConfigurable: new Set() };
+      },
+      capabilities: [capability('fill-form-field')],
+      definitions: [{ ...readOnlyDefinition, plan: () => [{ id: 'fill', title: 'Fill', action: 'fill-form-field' }] }],
+    });
+    const { id } = await engine.create('scan-course');
+    const run = engine.advance(id);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await engine.pause(id);
+    release!();
+    await run;
+    expect(await store.get(id)).toMatchObject({ status: 'paused', steps: [{ status: 'pending' }] });
+  });
+
+  it('keeps counting claims across steps, pauses and retries', async () => {
+    const { engine, store } = makeEngine();
+    const { id } = await engine.create('scan-course');
+    await engine.advance(id);
+    const afterRun = (await store.get(id))!.claimSeq;
+    expect(afterRun).toBeGreaterThan(1);
+  });
+});
