@@ -1,7 +1,7 @@
 import { appendActivity, releaseTab, type AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { sessionRepository, updateSession } from '@/core/storage/repositories';
-import { ChromeTabs, consumeOwnLoad, type LiveTab, type TabsCapability } from '@/platform/tabs';
+import { ChromeTabs, consumeOwnLoad, forgetNavigation, type LiveTab, type TabsCapability } from '@/platform/tabs';
 
 const TAB_GROUP_ID_NONE = -1;
 
@@ -68,7 +68,7 @@ export async function liveWorkspaceGroupId(
   return (await tabs.groupExists(workspace.groupId)) ? workspace.groupId : null;
 }
 
-function convertOwnedToAdopted(session: AgentSession, tabId: number, timestamp: string): AgentSession {
+function convertOwnedToAdopted(session: AgentSession, tabId: number, summary: string, timestamp: string): AgentSession {
   const workspace = session.workspace;
   if (!workspace.ownedTabIds.includes(tabId)) return session;
   const converted: AgentSession = {
@@ -84,7 +84,7 @@ function convertOwnedToAdopted(session: AgentSession, tabId: number, timestamp: 
   };
   return appendActivity(
     converted,
-    { id: `navigate-${tabId}-${timestamp}`, kind: 'user-override', summary: `Student navigated tab ${tabId}; Motion will no longer control it.` },
+    { id: `navigate-${tabId}-${timestamp}`, kind: 'user-override', summary },
     timestamp,
   );
 }
@@ -107,7 +107,8 @@ export async function onTabUpdated(
   tab: chrome.tabs.Tab,
 ): Promise<void> {
   const navigated = changeInfo.url !== undefined;
-  const motionNavigation = changeInfo.url !== undefined && (await consumeOwnLoad(tabId, changeInfo.url));
+  const cause = changeInfo.url === undefined ? null : await consumeOwnLoad(tabId, changeInfo.url);
+  if (!navigated && changeInfo.status === 'complete' && !tab.pendingUrl) await forgetNavigation(tabId);
   if (changeInfo.groupId === undefined && !navigated) return;
 
   const { db, records } = await sessions();
@@ -120,8 +121,10 @@ export async function onTabUpdated(
       if (isOutOfGroup(session, tab, changeInfo)) {
         return releaseTab(session, tabId, `Student moved tab ${tabId} out of the Motion workspace.`, timestamp);
       }
-      if (navigated && !motionNavigation && session.workspace.ownedTabIds.includes(tabId)) {
-        return convertOwnedToAdopted(session, tabId, timestamp);
+      if (navigated && cause !== 'motion' && session.workspace.ownedTabIds.includes(tabId)) {
+        return convertOwnedToAdopted(session, tabId, cause === 'elsewhere'
+          ? `Tab ${tabId} opened a page that is not the page Motion asked for. Motion will leave it open and no longer control it.`
+          : `Student navigated tab ${tabId}; Motion will no longer control it.`, timestamp);
       }
       return null;
     },

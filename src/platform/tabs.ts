@@ -108,36 +108,66 @@ function isWhereMotionSentIt(url: string, expected: string): boolean {
 /** Tab events overlap, so a marker is read and used up under one lock. */
 const MARKER_LOCK = 'motion:tab-markers';
 
+/** A navigation Motion has asked Chrome for: which step asked, for what address, and when. */
+const navigationSchema = z.object({ marker: z.string(), url: z.string(), askedAt: z.number() });
+/** Chrome reports nothing at all for a download or an empty answer, so a record also runs out. */
+const NAVIGATION_LASTS_MS = 2 * 60_000;
+type Navigation = z.infer<typeof navigationSchema>;
+
 /**
- * Whether Motion itself caused this load, which uses up the marker that says so.
+ * Who caused a load: Motion, someone other than Motion, or a request of
+ * Motion's that ended on another page. The last cannot be told apart from the
+ * student getting there first, because the extension has no permission that
+ * reports redirects, so the tab is theirs either way and only the wording differs.
+ */
+export type LoadCause = 'motion' | 'elsewhere' | 'student';
+
+/**
+ * Settles who caused this load, which uses up the record that Motion asked for one.
  *
  * An opened tab's marker counts once: for the first address it loads, when that
  * is where Motion sent it. The marker in the address proves nothing afterwards,
  * because a link the student follows can carry it along. The operation record
  * stays, for finding the tab again after a worker restart.
  */
-export async function consumeOwnLoad(tabId: number, url: string): Promise<boolean> {
+export async function consumeOwnLoad(tabId: number, url: string): Promise<LoadCause> {
   return withLock(MARKER_LOCK, async () => {
     const key = `${OPENING_KEY_PREFIX}${tabId}`;
     const expected = (await chrome.storage.session.get(key))[key];
     if (typeof expected === 'string') await chrome.storage.session.remove(key);
-    const opened = typeof expected === 'string' && isWhereMotionSentIt(url, expected);
-
     const { [String(tabId)]: navigated, ...others } = await navigationMarkers();
     if (navigated !== undefined) await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: others });
-    return opened || navigated !== undefined;
+    const asked = [expected, navigated?.url].filter((address) => typeof address === 'string');
+    if (asked.length === 0) return 'student';
+    return asked.some((address) => isWhereMotionSentIt(url, address)) ? 'motion' : 'elsewhere';
   });
 }
 
-async function navigationMarkers(): Promise<Record<string, string>> {
+/**
+ * Drops the record of a navigation that came to nothing: Chrome refused it, or
+ * the tab finished loading at the address it was already at. Left behind, it
+ * would claim the student's next visit to that address.
+ */
+export async function forgetNavigation(tabId: number, marker?: string): Promise<void> {
+  await withLock(MARKER_LOCK, async () => {
+    const { [String(tabId)]: navigated, ...others } = await navigationMarkers();
+    if (navigated && (marker === undefined || navigated.marker === marker))
+      await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: others });
+  });
+}
+
+async function navigationMarkers(): Promise<Record<string, Navigation>> {
   const raw = (await chrome.storage.session.get(NAVIGATION_MARKERS_KEY))[NAVIGATION_MARKERS_KEY];
   if (typeof raw !== 'object' || raw === null) return {};
-  return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+  return Object.fromEntries(Object.entries(raw).flatMap(([tabId, value]) => {
+    const navigation = navigationSchema.safeParse(value);
+    return navigation.success && Date.now() - navigation.data.askedAt < NAVIGATION_LASTS_MS ? [[tabId, navigation.data]] : [];
+  }));
 }
 
 /**
- * Records a navigation before asking Chrome to perform it. The marker is
- * consumed by the workspace event handler when the resulting URL event
+ * Records a navigation and its address before asking Chrome to perform it. The
+ * record is used up by the workspace event handler when the resulting URL event
  * arrives, so a student navigation is distinguishable from Motion's own.
  */
 export async function navigateOwned(tabId: number, url: string, marker: string): Promise<chrome.tabs.Tab> {
@@ -146,9 +176,14 @@ export async function navigateOwned(tabId: number, url: string, marker: string):
   }
 
   await withLock(MARKER_LOCK, async () => {
-    await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: { ...(await navigationMarkers()), [String(tabId)]: marker } });
+    await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: { ...(await navigationMarkers()), [String(tabId)]: { marker, url, askedAt: Date.now() } } });
   });
-  return chrome.tabs.update(tabId, { url });
+  try {
+    return await chrome.tabs.update(tabId, { url });
+  } catch (error) {
+    await forgetNavigation(tabId, marker);
+    throw error;
+  }
 }
 
 /** Ensures a titled Motion group using the platform tabs capability. */

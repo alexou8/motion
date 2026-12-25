@@ -417,7 +417,7 @@ describe('owned navigation and session groups', () => {
     const tabs = new ChromeTabs();
     const opened = await tabs.open('https://x.brightspace.com/a', 'op-a');
     api.tabs.update.mockImplementationOnce(async (id: number, info: { url?: string }) => {
-      expect(api._state.session[NAVIGATION_MARKERS_KEY]).toEqual({ [opened.tabId]: 'nav-1' });
+      expect(api._state.session[NAVIGATION_MARKERS_KEY]).toEqual({ [opened.tabId]: { marker: 'nav-1', url: 'https://x.brightspace.com/b', askedAt: expect.any(Number) } });
       const tab = api._state.tabs.find((candidate) => candidate.id === id);
       if (!tab) throw new Error('No tab with id');
       if (info.url !== undefined) tab.url = info.url;
@@ -427,6 +427,23 @@ describe('owned navigation and session groups', () => {
     await navigateOwned(opened.tabId, 'https://x.brightspace.com/b', 'nav-1');
 
     expect(api.tabs.update).toHaveBeenCalledWith(opened.tabId, { url: 'https://x.brightspace.com/b' });
+  });
+
+  it('forgets a navigation Chrome refused, and nothing else', async () => {
+    const other = { marker: 'nav-0', url: 'https://x.brightspace.com/c', askedAt: Date.now() };
+    api._state.session[NAVIGATION_MARKERS_KEY] = { 8: other };
+    api.tabs.update.mockRejectedValueOnce(new Error('No tab with id: 7'));
+    await expect(navigateOwned(7, 'https://x.brightspace.com/b', 'nav-1')).rejects.toThrow(/No tab/);
+    expect(api._state.session[NAVIGATION_MARKERS_KEY]).toEqual({ 8: other });
+  });
+
+  it('keeps the newer navigation when an older one is refused late', async () => {
+    api.tabs.update.mockImplementationOnce(async () => {
+      await navigateOwned(7, 'https://x.brightspace.com/c', 'nav-2').catch(() => undefined);
+      throw new Error('Navigation was interrupted');
+    }).mockResolvedValueOnce({ id: 7, url: 'https://x.brightspace.com/c' });
+    await expect(navigateOwned(7, 'https://x.brightspace.com/b', 'nav-1')).rejects.toThrow(/interrupted/);
+    expect(api._state.session[NAVIGATION_MARKERS_KEY]).toEqual({ 7: { marker: 'nav-2', url: 'https://x.brightspace.com/c', askedAt: expect.any(Number) } });
   });
 
   it('rejects an unsafe owned navigation before writing a marker', async () => {

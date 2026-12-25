@@ -379,7 +379,16 @@ Motion's. — *Mitigated (`src/platform/tabs.ts`, unit-tested)*
 The first load of an opened tab is Motion's own only when it is the page Motion
 asked for, by course and item. That record is used up once, under a browser lock,
 so two loads reported together cannot both claim it. Anything later belongs to
-the student. — *Mitigated (`src/background/workspaceEvents.test.ts`)*
+the student.
+
+A later navigation of Motion's own is recorded the same way: with the address it
+asked for, dropped when Chrome refuses it or the tab stays where it was, and void
+after two minutes, because Chrome reports nothing for a download. A redirect to
+the same item keeps the tab. A redirect anywhere else, such as a sign-in page,
+looks exactly like the student getting there first, and telling them apart needs a
+permission Motion does not ask for. The tab becomes the student's, so Motion never
+closes it, and the activity log says it opened a different page. — *Mitigated
+(`src/background/workspaceEvents.test.ts`, `src/platform/tabs.test.ts`)*
 
 Residual: a tab whose creation is already in flight when the student closes
 the workspace can outlive the close, ungrouped. And if the worker dies between

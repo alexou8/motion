@@ -133,7 +133,7 @@ describe('workspace ownership events', () => {
       adoptedTabIds: [],
       releasedTabIds: [],
     } }));
-    sessionStore[NAVIGATION_MARKERS_KEY] = { '7': 'motion-nav-1' };
+    sessionStore[NAVIGATION_MARKERS_KEY] = { '7': { marker: 'motion-nav-1', url: 'https://mylearningspace.wlu.ca/motion-page', askedAt: Date.now() } };
 
     await onTabUpdated(7, { url: 'https://mylearningspace.wlu.ca/motion-page' }, {
       id: 7,
@@ -144,6 +144,58 @@ describe('workspace ownership events', () => {
     expect(updated?.workspace.ownedTabIds).toContain(7);
     expect(updated?.workspace.adoptedTabIds).not.toContain(7);
     expect(sessionStore[NAVIGATION_MARKERS_KEY]).toEqual({});
+  });
+
+  describe('a navigation Motion asked for', () => {
+    const LMS = 'https://mylearningspace.wlu.ca';
+    const ASKED = `${LMS}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=1&db=11`;
+    const event = (changeInfo: chrome.tabs.TabChangeInfo, tab: Partial<chrome.tabs.Tab> = {}) =>
+      onTabUpdated(7, changeInfo, { id: 7, groupId: 100, ...tab } as chrome.tabs.Tab);
+    beforeEach(async () => {
+      await putSession(makeSession({ workspace: {
+        groupId: 100, groupTitle: 'Motion · CP363 · Assignment 2', sessionKey: 'session-1',
+        ownedTabIds: [7], adoptedTabIds: [], releasedTabIds: [],
+      } }));
+      sessionStore[NAVIGATION_MARKERS_KEY] = { '7': { marker: 'motion-nav-1', url: ASKED, askedAt: Date.now() } };
+    });
+
+    it('keeps the tab when Brightspace writes the address of that item another way', async () => {
+      await event({ status: 'loading', url: `${LMS}/d2l/lms/dropbox/user/folder_submit_files.d2l?folderId=11&ou=1&isprv=0` });
+      expect((await getSession())?.workspace.ownedTabIds).toEqual([7]);
+    });
+
+    it.each([
+      ['another item', `${LMS}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=1&db=12`],
+      ['another site', 'https://news.example/'],
+    ])('gives the tab to the student when it lands on %s, and records why', async (_what, url) => {
+      await event({ status: 'loading', url });
+      const session = await getSession();
+      expect(session?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+      expect(session?.activity.at(-1)?.summary).toMatch(/not the page Motion asked for.*Motion will leave it open/);
+      expect(sessionStore[NAVIGATION_MARKERS_KEY]).toEqual({});
+    });
+
+    it('does not call a later visit to the same address its own when the navigation went nowhere', async () => {
+      // The tab was already there: it loads again without a new address.
+      await event({ status: 'loading' });
+      await event({ status: 'complete' });
+      expect(sessionStore[NAVIGATION_MARKERS_KEY]).toEqual({});
+      await event({ status: 'loading', url: ASKED });
+      expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+    });
+
+    it('does not call a visit its own long after a download, which Chrome never reports', async () => {
+      sessionStore[NAVIGATION_MARKERS_KEY] = { '7': { marker: 'motion-nav-1', url: ASKED, askedAt: Date.now() - 3 * 60_000 } };
+      await event({ status: 'loading', url: ASKED });
+      expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+    });
+
+    it('waits while the tab is still on its way', async () => {
+      // The page before it can finish after Motion has asked for the next one.
+      await event({ status: 'complete' }, { pendingUrl: ASKED });
+      await event({ status: 'loading', url: ASKED });
+      expect((await getSession())?.workspace.ownedTabIds).toEqual([7]);
+    });
   });
 
   it('does not take the first load of a tab Motion opened for the student navigating', async () => {
