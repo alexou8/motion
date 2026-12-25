@@ -121,6 +121,8 @@ async function toWorkerMessage(
     }
     case 'session-command':
     case 'set-deadline-discovery-opt-in':
+    case 'correct-task':
+    case 'resolve-deadline':
     case 'session-select':
     case 'session-source':
     case 'session-tab':

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { z } from 'zod';
 import type { CourseTask } from '../../core/domain';
 import type { PanelState, SessionSummary } from '../../core/view/state';
@@ -9,7 +9,7 @@ import {
   taskNeedsReview,
   type DeadlineWeekGroup,
 } from '../../core/view';
-import { isActiveTask, isUndatedMaterial } from '../../core/view/coursework';
+import { belongsInDeadlines, isActiveTask, isUndatedMaterial } from '../../core/view/coursework';
 import { relativeDue, dueDateLabel } from '../../core/view/dueLabel';
 import {
   Button,
@@ -20,6 +20,7 @@ import {
   type MarkerState,
 } from '../../ui/components';
 import type { MotionCommand } from '../bridge';
+import { DeadlineEvidence, DeadlineReview } from './DeadlineReview';
 import {
   IdleView,
   PermissionNeededView,
@@ -43,6 +44,8 @@ interface HomeProps {
   onOpenSession: (sessionId: string) => void;
   now: Date;
 }
+
+type Send = (command: MotionCommand) => void | Promise<boolean>;
 
 const MOVED_CUE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const deadlineViewSchema = z.enum(['list', 'week']);
@@ -123,10 +126,12 @@ function confidenceReason(due: CourseTask['due']): string {
 }
 
 /** The receipt behind a date: what the page said, and how sure the parser was. */
-function DateReceipt({ task, now }: { task: CourseTask; now: Date }) {
+function DateReceipt({ task, now, send }: { task: CourseTask; now: Date; send: Send }) {
+  const [open, setOpen] = useState(false);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const { due, provenance } = task;
   return (
-    <details className="mt-1 text-xs text-ink-muted">
+    <details className="mt-1 text-xs text-ink-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="min-h-6 cursor-pointer content-center">How Motion read this date</summary>
       <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l-2 border-edge pl-3">
         <dt>Page said</dt>
@@ -143,6 +148,7 @@ function DateReceipt({ task, now }: { task: CourseTask; now: Date }) {
           {sourceHost(provenance.sourceUrl)}
         </dd>
       </dl>
+      {open ? <DeadlineEvidence task={task} now={now} timeZone={timeZone} send={send} /> : null}
     </details>
   );
 }
@@ -160,11 +166,13 @@ function DeadlineItem({
   bucket,
   now,
   courseLabel,
+  send,
 }: {
   task: CourseTask;
   bucket: 'today' | 'upcoming' | 'overdue' | 'needsReview';
   now: Date;
   courseLabel?: string;
+  send: Send;
 }) {
   const movedFrom = task.dueHistory.at(-1);
   const dueConflict = task.dueConflict;
@@ -182,7 +190,7 @@ function DeadlineItem({
         </p>
       ) : null}
       <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-ink-muted">
-        <span>{relativeDue(task.due.iso, now, timeZone)}</span>
+        <span>{relativeDue(task.due.iso, now, timeZone, task.due.timeAssumed)}</span>
         {needsReview ? <span className="font-medium text-attention">Needs review</span> : null}
         {movedFrom && isRecentlyMoved(task, now) ? (
           <span className="rounded-full border border-danger px-2 py-0.5 text-xs font-medium text-danger">
@@ -222,7 +230,7 @@ function DeadlineItem({
         pageTitle={task.provenance.pageTitle}
         quote={task.due.raw}
       />
-      <DateReceipt task={task} now={now} />
+      <DateReceipt task={task} now={now} send={send} />
     </TrackItem>
   );
 }
@@ -357,7 +365,8 @@ function relativeUpdatedAt(value: string, now: Date): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
+function DeadlineSections({ state, now, send }: { state: PanelState; now: Date; send: Send }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [view, setView] = useDeadlineView();
   const [courseFilter, setCourseFilter] = useState<string | null>(null);
   const activeTasks = state.tasks
@@ -385,7 +394,10 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
       bucket,
       tasks: grouped[bucket],
     })),
-    { bucket: 'later' as const, tasks: visibleTasks.filter((task) => !bucketed.has(task.id)) },
+    {
+      bucket: 'later' as const,
+      tasks: visibleTasks.filter((task) => !bucketed.has(task.id) && belongsInDeadlines(task, now, timeZone)),
+    },
   ].filter((section) => section.tasks.length > 0);
   const weeks = groupByWeek(
     visibleTasks.filter((task) => !taskNeedsReview(task)),
@@ -415,6 +427,7 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
             bucket={bucket === 'later' ? 'upcoming' : bucket}
             now={now}
             courseLabel={courseNames.get(task.courseId) ?? 'Unknown course'}
+            send={send}
           />
         ))}
       </Track>
@@ -424,7 +437,7 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
   return (
     <section className="grid gap-5" aria-labelledby="deadlines-title">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-md font-medium" id="deadlines-title">
+        <h2 className="text-md font-medium" id="deadlines-title" ref={titleRef} tabIndex={-1}>
           Deadlines
         </h2>
         <div
@@ -479,6 +492,14 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
           Saved deadlines · Open a signed-in course page to check for changes.
         </p>
       ) : null}
+      <DeadlineReview
+        tasks={visibleTasks}
+        courseNames={courseNames}
+        now={now}
+        timeZone={timeZone}
+        send={send}
+        focusAfter={titleRef}
+      />
       {view === 'list' ? (
         buckets.map(renderBucket)
       ) : (
@@ -487,7 +508,7 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
             ? renderBucket({ bucket: 'needsReview', tasks: grouped.needsReview })
             : null}
           {weeks.map((week) => (
-            <WeekSection key={week.key} week={week} now={now} courseNames={courseNames} />
+            <WeekSection key={week.key} week={week} now={now} courseNames={courseNames} send={send} />
           ))}
         </>
       )}
@@ -499,10 +520,12 @@ function WeekSection({
   week,
   now,
   courseNames,
+  send,
 }: {
   week: DeadlineWeekGroup;
   now: Date;
   courseNames: Map<string, string>;
+  send: Send;
 }) {
   // Week grouping is temporal, not a confidence verdict. In particular, a
   // normal deadline beyond next week belongs to the Later section without
@@ -522,6 +545,7 @@ function WeekSection({
             bucket={bucket}
             now={now}
             courseLabel={courseNames.get(task.courseId) ?? 'Unknown course'}
+            send={send}
           />
         ))}
       </Track>
@@ -708,7 +732,7 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
     return (
       <div className="grid gap-6">
         {connectionView}
-        <DeadlineSections state={state} now={now} />
+        <DeadlineSections state={state} now={now} send={send} />
       </div>
     );
   }
@@ -757,7 +781,7 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
       ) : (
         <>
           <SessionList sessions={state.sessions} onOpen={onOpenSession} />
-          <DeadlineSections state={state} now={now} />
+          <DeadlineSections state={state} now={now} send={send} />
         </>
       )}
     </div>

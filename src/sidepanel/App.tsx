@@ -290,6 +290,8 @@ function commandLabel(command: MotionCommand): string {
   if (command.type === 'scan-all-courses') return 'Scanning courses';
   if (command.type === 'set-deadline-discovery-opt-in')
     return command.enabled ? 'Enabling scanning' : 'Disabling scanning';
+  if (command.type === 'resolve-deadline') return 'Saving the date';
+  if (command.type === 'correct-task') return 'Saving your answer';
   if (command.type === 'session-create') return 'Starting session';
   return 'Updating Motion';
 }

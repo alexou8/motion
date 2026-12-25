@@ -15,7 +15,12 @@ import {
   acceptCloudDisclosureSchema,
   deleteLocalDataSchema,
 } from '../core/messaging/sessionContracts';
-import { scanAllCoursesSchema, setDeadlineDiscoveryOptInSchema } from '../core/messaging/contracts';
+import {
+  correctTaskSchema,
+  resolveDeadlineSchema,
+  scanAllCoursesSchema,
+  setDeadlineDiscoveryOptInSchema,
+} from '../core/messaging/contracts';
 import {
   getDocumentsSchema,
   getDocumentSchema,
@@ -63,6 +68,8 @@ export const motionCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('get-checklist'), checklistId: z.string().min(1) }),
   scanAllCoursesSchema,
   setDeadlineDiscoveryOptInSchema,
+  correctTaskSchema,
+  resolveDeadlineSchema,
   // Session vocabulary — these already match the worker message shape 1:1
   // (`src/core/messaging/sessionContracts.ts`), so the runtime bridge mostly
   // passes them through rather than translating.
