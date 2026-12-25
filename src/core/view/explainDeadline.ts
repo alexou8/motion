@@ -1,4 +1,4 @@
-import type { CourseTask, DeadlineReading } from '../domain';
+import type { CourseTask, DeadlineReading, Provenance } from '../domain';
 import { deadlineInstant, isDated, type Caveat, type DeadlineVerdict, type SetAsideReason } from '../deadlines';
 import { dueDateLabel } from './dueLabel';
 
@@ -25,6 +25,30 @@ export function sourceName(reading: DeadlineReading): string {
       if (/^discussion/.test(pageType)) return 'the discussion page';
       return pageType === 'assignment-list' ? 'the assignment list' : 'the assignment page';
   }
+}
+
+export interface DateCitation {
+  /** True when the date is the student's own, which no page can be quoted for. */
+  own: boolean;
+  provenance: Provenance;
+  /** The words to look for on that page. Never set for the student's own date. */
+  quote: string;
+  readAt: string;
+}
+
+/**
+ * Where the date in use came from. The page and its wording always come from
+ * one reading: the row's own page may never have said what another source did.
+ */
+export function dateCitation(task: CourseTask, { driver, due }: Pick<DeadlineVerdict, 'driver' | 'due'>): DateCitation {
+  const provenance = driver?.provenance ?? task.provenance;
+  const own = driver?.source === 'student';
+  return {
+    own,
+    provenance,
+    quote: own ? '' : (driver?.due ?? due).raw,
+    readAt: driver?.lastObservedAt ?? due.lastObservedAt ?? provenance.capturedAt,
+  };
 }
 
 export const sentenceCase = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

@@ -291,7 +291,7 @@ function commandLabel(command: MotionCommand): string {
   if (command.type === 'set-deadline-discovery-opt-in')
     return command.enabled ? 'Enabling scanning' : 'Disabling scanning';
   if (command.type === 'resolve-deadline') return 'Saving the date';
-  if (command.type === 'correct-task') return 'Saving your answer';
+  if (command.type === 'correct-task' || command.type === 'confirm-completion') return 'Saving your answer';
   if (command.type === 'session-create') return 'Starting session';
   return 'Updating Motion';
 }

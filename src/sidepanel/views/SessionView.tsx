@@ -463,6 +463,9 @@ function ChecklistArtifact({
 }) {
   const [checklist, setChecklist] = useState<Checklist | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  /** Raised to read the checklist again when the one on screen is out of date. */
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -474,7 +477,7 @@ function ChecklistArtifact({
     return () => {
       current = false;
     };
-  }, [checklistId, revision, request]);
+  }, [checklistId, revision, reads, request]);
 
   if (error)
     return (
@@ -490,10 +493,14 @@ function ChecklistArtifact({
     );
 
   const change = async (command: MotionCommand) => {
+    setNotice('');
     if (command.type === 'review-requirement' || command.type === 'add-requirement') {
       const saved = await request<{ checklist: Checklist | null }>(command);
       if (saved.ok && saved.data?.checklist) setChecklist(saved.data.checklist);
-      else setError('Motion could not save that change.');
+      else if (saved.ok) {
+        setNotice('This checklist changed after you opened it. Check the item again.');
+        setReads((count) => count + 1);
+      } else setError('Motion could not save that change.');
       return;
     }
     if (command.type !== 'toggle-requirement') return;
@@ -514,7 +521,12 @@ function ChecklistArtifact({
     );
   };
 
-  return <ChecklistView embedded className="mt-2" checklist={checklist} send={change} />;
+  return (
+    <>
+      <p role="status" className={notice ? 'mt-2 text-xs text-attention text-pretty' : 'sr-only'}>{notice}</p>
+      <ChecklistView embedded className="mt-2" checklist={checklist} send={change} />
+    </>
+  );
 }
 
 function ArtifactsSection({

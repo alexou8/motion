@@ -4,6 +4,7 @@ import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyReadings, ledgerOf, resolveDeadline, type NewReading } from '../../core/deadlines';
 import { courseTaskSchema, type CourseTask, type DueDate, type Provenance } from '../../core/domain';
+import { statusRevision } from '../../core/status';
 import type { MotionCommand } from '../bridge';
 import { DeadlineEvidence, DeadlineReview } from './DeadlineReview';
 
@@ -80,6 +81,25 @@ describe('dates that disagree', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ resolution: expect.objectContaining({ kind: 'correct', date: '2026-10-15', time: '23:59' }) }));
   });
 
+  it('does not count a date read while the student was typing as one they weighed', async () => {
+    const task = conflicted();
+    const send = vi.fn(async (_command: MotionCommand) => true);
+    const view = (shown: CourseTask) => (
+      <DeadlineReview tasks={[shown]} courseNames={new Map()} now={NOW} timeZone={ZONE} send={send} focusAfter={createRef<HTMLElement>()} />
+    );
+    const { rerender } = render(view(task));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Set the date myself' }));
+    const earlier: NewReading = { ...calendar('2026-10-09T03:59:00.000Z', 'Due Oct 8'), source: 'announcement', channel: 'announcement:x', provenance: from('announcements', 'News') };
+    const since = applyReadings(task, [earlier], OPTIONS);
+    rerender(view(since));
+    await user.click(screen.getByRole('button', { name: 'Save date' }));
+
+    const { resolution } = send.mock.calls[0]![0] as Extract<MotionCommand, { type: 'resolve-deadline' }>;
+    expect(resolution).toMatchObject({ kind: 'correct', seen: ledgerOf(task).readings.map((entry) => entry.id) });
+    expect(ledgerOf(since).readings).toHaveLength(3);
+  });
+
   it('says a settled question is open again when a new date is read', () => {
     const first = conflicted();
     const readings = ledgerOf(first).readings;
@@ -130,7 +150,7 @@ describe('uncertain matches and old completions', () => {
     const task = { ...lab(calendar(OCT_16, 'Due Oct 16')), status: 'submitted' as const, statusReview: { reason: 'unverified-completion' as const, flaggedAt: NOW.toISOString() } };
     const { send, user } = show([task]);
     await user.click(screen.getByRole('button', { name: /Not yet\s+for Lab 3/ }));
-    expect(send).toHaveBeenCalledWith({ type: 'correct-task', taskId: 'lab', field: 'status', value: 'todo' });
+    expect(send).toHaveBeenCalledWith({ type: 'confirm-completion', taskId: 'lab', handedIn: false, seen: statusRevision(task) });
   });
 });
 

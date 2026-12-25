@@ -92,11 +92,26 @@ export function toggleRequirement(checklistId: string, requirementId: string, do
   );
 }
 
-/** Settles a flagged change. Only an item the page dropped, or the student's own, can be removed. */
-export function reviewRequirement(checklistId: string, requirementId: string, decision: 'keep' | 'remove') {
+/** What the panel was showing for one item when the student answered. */
+export interface SeenRequirement {
+  text: string;
+  noticedAt: string | null;
+}
+
+/**
+ * Settles a flagged change. Only an item the page dropped, or the student's
+ * own, can be removed. An item keeps its id when it is reworded, so the answer
+ * must also match the wording and the change it was given for.
+ */
+export function reviewRequirement(
+  checklistId: string,
+  requirementId: string,
+  decision: 'keep' | 'remove',
+  seen: SeenRequirement,
+) {
   return editItems(checklistId, (items) => {
     const target = items.find(({ id }) => id === requirementId);
-    if (!target) return null;
+    if (!target || target.text !== seen.text || (target.change?.noticedAt ?? null) !== seen.noticedAt) return null;
     if (decision === 'remove')
       return target.manual || target.change?.kind === 'missing' ? items.filter((item) => item !== target) : null;
     if (!target.change) return null;

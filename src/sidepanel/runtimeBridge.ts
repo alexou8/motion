@@ -123,6 +123,7 @@ async function toWorkerMessage(
     case 'set-deadline-discovery-opt-in':
     case 'correct-task':
     case 'resolve-deadline':
+    case 'confirm-completion':
     case 'session-select':
     case 'session-source':
     case 'session-tab':
@@ -571,6 +572,7 @@ export function createRuntimeBridge(): MotionBridge {
         case 'set-deadline-discovery-opt-in':
         case 'correct-task':
         case 'resolve-deadline':
+        case 'confirm-completion':
         case 'set-provider-key':
         case 'forget-provider-key':
         case 'set-ai-preferences':

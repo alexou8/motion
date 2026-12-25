@@ -18,6 +18,7 @@ import {
   SET_ASIDE_TEXT,
   sourceName,
 } from '../../core/view/explainDeadline';
+import { statusRevision } from '../../core/status';
 import { needsCompletionCheck } from '../../core/view/coursework';
 import { dueDateLabel } from '../../core/view/dueLabel';
 import { Button, Field, SourceLink, TextInput } from '../../ui/components';
@@ -86,21 +87,31 @@ export function CorrectDate({
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const current = task.due.iso ? civilTime(task.due.iso, usableZone(task.due.timeAssumed ? task.due.timeZone : undefined, timeZone)) : null;
-  const [date, setDate] = useState(current ? new Date(current.day * 86_400_000).toISOString().slice(0, 10) : '');
-  const [time, setTime] = useState(
-    current && !task.due.timeAssumed ? `${pad(Math.floor(current.minute / 60))}:${pad(current.minute % 60)}` : '',
-  );
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+  /** What was on record when editing began. A date read while the student types was not considered. */
+  const [seen, setSeen] = useState<string[]>([]);
+
+  const toggle = () => {
+    if (!open) {
+      const { due } = task;
+      const current = due.iso ? civilTime(due.iso, usableZone(due.timeAssumed ? due.timeZone : undefined, timeZone)) : null;
+      setDate(current ? new Date(current.day * 86_400_000).toISOString().slice(0, 10) : '');
+      setTime(current && !due.timeAssumed ? `${pad(Math.floor(current.minute / 60))}:${pad(current.minute % 60)}` : '');
+      setSeen(openReadingIds(ledgerOf(task).readings));
+    }
+    setOpen(!open);
+  };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (!date) return;
-    if (await resolve({ kind: 'correct', date, time: time || null, seen: openReadingIds(ledgerOf(task).readings) })) setOpen(false);
+    if (await resolve({ kind: 'correct', date, time: time || null, seen })) setOpen(false);
   };
 
   return (
     <div className="grid justify-items-start gap-2">
-      <Button variant="quiet" aria-expanded={open} aria-controls={`${id}-form`} onClick={() => setOpen(!open)}>
+      <Button variant="quiet" aria-expanded={open} aria-controls={`${id}-form`} onClick={toggle}>
         Set the date myself
       </Button>
       {open ? (
@@ -296,6 +307,12 @@ export function DeadlineReview({ tasks, courseNames, now, timeZone, send, focusA
   const label = (task: CourseTask) => courseNames.get(task.courseId) ?? 'Unknown course';
   const shown = showAll ? questions : questions.slice(0, FIRST_SHOWN);
 
+  const confirm = (task: CourseTask, handedIn: boolean) =>
+    answer(
+      { type: 'confirm-completion', taskId: task.id, handedIn, seen: statusRevision(task) },
+      handedIn ? `${task.title} marked as handed in.` : `${task.title} is back on your list.`,
+    );
+
   return (
     <>
       <p className="sr-only" role="status">{saved}</p>
@@ -332,10 +349,10 @@ export function DeadlineReview({ tasks, courseNames, now, timeZone, send, focusA
                   <p className="text-xs text-ink-muted">{label(task)} · {dueDateLabel(task.due, timeZone)}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button onClick={() => void answer({ type: 'correct-task', taskId: task.id, field: 'status', value: 'submitted' }, `${task.title} marked as handed in.`)}>
+                  <Button onClick={() => void confirm(task, true)}>
                     Yes, handed in<span className="sr-only"> for {task.title}</span>
                   </Button>
-                  <Button onClick={() => void answer({ type: 'correct-task', taskId: task.id, field: 'status', value: 'todo' }, `${task.title} is back on your list.`)}>
+                  <Button onClick={() => void confirm(task, false)}>
                     Not yet<span className="sr-only"> for {task.title}</span>
                   </Button>
                 </div>

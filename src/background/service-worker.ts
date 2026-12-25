@@ -96,6 +96,7 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         authorized.message.type === 'extraction-result' ||
         authorized.message.type === 'correct-task' ||
         authorized.message.type === 'resolve-deadline' ||
+        authorized.message.type === 'confirm-completion' ||
         authorized.message.type === 'scan-all-courses'
       ) {
         void reconcileReminders().catch((error) => {

@@ -17,6 +17,7 @@ import {
 } from '../core/messaging/sessionContracts';
 import {
   addRequirementSchema,
+  confirmCompletionSchema,
   correctTaskSchema,
   reviewRequirementSchema,
   resolveDeadlineSchema,
@@ -73,6 +74,7 @@ export const motionCommandSchema = z.discriminatedUnion('type', [
   scanAllCoursesSchema,
   setDeadlineDiscoveryOptInSchema,
   correctTaskSchema,
+  confirmCompletionSchema,
   resolveDeadlineSchema,
   // Session vocabulary — these already match the worker message shape 1:1
   // (`src/core/messaging/sessionContracts.ts`), so the runtime bridge mostly

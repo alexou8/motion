@@ -19,7 +19,7 @@ import {
   unsupportedClaims,
 } from '@/core/assist';
 import { applyReadings, dueFromStudent, ledgerOf, localZone, matchMentions, openReadingIds, resolveDeadline, type DeadlineResolution } from '@/core/deadlines';
-import { studentStatus } from '@/core/status';
+import { answerCompletion, studentStatus } from '@/core/status';
 import { explainAvailability, type LanguageModelCapability } from '@/platform/languageModel';
 import { approvalRequestSchema } from '@/core/policy';
 import { openDatabase } from '@/core/storage/db';
@@ -116,6 +116,8 @@ export async function handleMessage(message: Message, tabId?: number): Promise<u
     }
     case 'correct-task':
       return handleCorrection(message);
+    case 'confirm-completion':
+      return handleConfirmCompletion(message);
     case 'resolve-deadline':
       return handleResolveDeadline(message);
     case 'create-note':
@@ -127,7 +129,7 @@ export async function handleMessage(message: Message, tabId?: number): Promise<u
     case 'toggle-requirement':
       return { updated: (await toggleRequirement(message.checklistId, message.requirementId, message.done)) !== null };
     case 'review-requirement':
-      return { checklist: await reviewRequirement(message.checklistId, message.requirementId, message.decision) };
+      return { checklist: await reviewRequirement(message.checklistId, message.requirementId, message.decision, message.seen) };
     case 'add-requirement':
       return { checklist: await addRequirement(message.checklistId, message.text) };
     case 'compose-draft':
@@ -644,6 +646,18 @@ async function handleResolveDeadline(
   const db = await openDatabase();
   const updated = await updateTask(db, message.taskId, (task) => resolveDeadline(task, answer, options));
   if (!updated) return { updated: false, reason: 'These dates have changed since you opened them. Check them again.' };
+  await announceCourseworkChange();
+  return { updated: true };
+}
+
+/** Records whether the student handed something in, if that is still the question. */
+async function handleConfirmCompletion(
+  message: Extract<Message, { type: 'confirm-completion' }>,
+): Promise<{ updated: boolean; reason?: string }> {
+  const at = new Date().toISOString();
+  const updated = await updateTask(await openDatabase(), message.taskId, (task) =>
+    answerCompletion(task, message.handedIn, message.seen, at));
+  if (!updated) return { updated: false, reason: 'Motion has read this item again since it asked. Check its status first.' };
   await announceCourseworkChange();
   return { updated: true };
 }

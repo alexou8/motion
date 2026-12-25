@@ -150,6 +150,8 @@ export const reviewRequirementSchema = z.object({
   checklistId: z.string().min(1),
   requirementId: z.string().min(1),
   decision: z.enum(['keep', 'remove']),
+  /** The wording and change on screen. The worker refuses if either has moved on. */
+  seen: z.object({ text: z.string().min(1).max(LIMITS.text), noticedAt: z.string().datetime().nullable() }).strict(),
 });
 
 /** Add an item the student wrote themselves. */
@@ -213,6 +215,15 @@ export const resolveDeadlineSchema = z.object({
   resolution: deadlineResolutionSchema,
 });
 
+/** The student's answer to "did you hand this in?", tied to the evidence it was asked about. */
+export const confirmCompletionSchema = z.object({
+  type: z.literal('confirm-completion'),
+  taskId: z.string().min(1).max(1_000),
+  handedIn: z.boolean(),
+  /** `statusRevision` of the task as it was shown. */
+  seen: z.string().min(1).max(5_000),
+}).strict();
+
 /* ---------------- the union ---------------- */
 
 export const messageSchema = z.discriminatedUnion('type', [
@@ -231,6 +242,7 @@ export const messageSchema = z.discriminatedUnion('type', [
   workflowCommandSchema,
   correctTaskSchema,
   resolveDeadlineSchema,
+  confirmCompletionSchema,
   createNoteSchema,
   buildChecklistSchema,
   reviewDraftSchema,
@@ -267,6 +279,7 @@ export const ALLOWED_SENDERS: Record<MessageType, readonly SenderRole[]> = {
   'workflow-command': ['extension-ui'],
   'correct-task': ['extension-ui'],
   'resolve-deadline': ['extension-ui'],
+  'confirm-completion': ['extension-ui'],
   'create-note': ['extension-ui'],
   'build-checklist': ['extension-ui'],
   'review-draft': ['extension-ui'],

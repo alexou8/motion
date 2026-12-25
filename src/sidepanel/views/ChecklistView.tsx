@@ -174,6 +174,7 @@ export function ChecklistView({ checklist, send, building = false, embedded = fa
               checklistId: currentChecklist.id,
               requirementId: requirement.id,
               decision,
+              seen: { text: requirement.text, noticedAt: requirement.change?.noticedAt ?? null },
             })}
             onToggle={(item, done) => send({
               type: 'toggle-requirement',

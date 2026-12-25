@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../core/policy';
 import type { CourseTask, Course } from '../core/domain';
+import { applyReadings, ledgerOf, resolveDeadline } from '../core/deadlines';
 import type { AgentSession } from '../core/session/types';
 import { EMPTY_PANEL_STATE, type PanelState } from '../core/view/state';
 import { App } from './App';
@@ -291,6 +292,25 @@ describe('Home', () => {
     expect(screen.getByText('“Due on Sep 17, 2026 11:59 PM EDT”')).toBeVisible();
     expect(screen.getByText('High: the page stated the date, time and zone')).toBeVisible();
     expect(screen.getByText('just now from lms.example.test')).toBeVisible();
+  });
+
+  it('links a date to the page that stated it, and quotes no page for the student’s own', async () => {
+    const options = { now: NOW, timeZone: 'America/Toronto' };
+    const syllabus = { ...task.provenance, sourceUrl: 'https://lms.example.test/syllabus', pageTitle: 'Synthetic syllabus', pageType: 'content-topic' as const };
+    const due = (iso: string, raw: string) =>
+      ({ iso, raw, zoneEvidence: 'explicit' as const, timeAssumed: false, confidence: 'high' as const, lastObservedAt: NOW.toISOString() });
+    const listed = { ...task, due: due('2026-09-25T03:59:00.000Z', 'Due Sep 24'), deadlineReadings: undefined };
+    const both = applyReadings(listed, [{
+      source: 'content', channel: 'content:syllabus', role: 'due', standing: 'observed', due: due('2026-09-18T03:59:00.000Z', 'A2 is due Sep 17'), provenance: syllabus,
+    }], options);
+    const { rerender } = render(<App bridge={bridgeFor(state({ tasks: [both] }))} now={NOW} />);
+    const link = () => screen.getAllByRole('link', { name: /Synthetic/ }).at(-1)!;
+    expect(link()).toHaveAttribute('href', `${syllabus.sourceUrl}#:~:text=A2%20is%20due%20Sep%2017`);
+
+    const own = resolveDeadline(both, { kind: 'correct', due: due('2026-09-20T03:59:00.000Z', 'Set by you'), seen: ledgerOf(both).readings.map(({ id }) => id) }, options)!;
+    rerender(<App key="own" bridge={bridgeFor(state({ tasks: [own] }))} now={NOW} />);
+    expect(screen.getByText('You set this date.')).toBeInTheDocument();
+    expect(link()).toHaveAttribute('href', task.provenance.sourceUrl);
   });
 
   it('renders a moved date with visible and accessible text', () => {
@@ -1003,6 +1023,22 @@ describe('checklist artifact', () => {
         done: true,
       },
     ]);
+  });
+
+  it('shows the current wording when an answer was about an older one', async () => {
+    const user = userEvent.setup();
+    const changed = (text: string) => ({
+      ...checklist,
+      items: [{ ...requirement, text, change: { kind: 'reworded', previousText: 'Cite two.', noticedAt: NOW.toISOString(), reviewed: false } }],
+    });
+    let reads = 0;
+    renderWith((async (command: MotionCommand) =>
+      command.type === 'get-checklist'
+        ? { ok: true, data: changed(reads++ === 0 ? 'Cite three.' : 'Cite five.') }
+        : { ok: true, data: { checklist: null } }) as NonNullable<MotionBridge['request']>);
+    await user.click(await screen.findByRole('button', { name: /Got it/ }));
+    expect(await screen.findByLabelText('Cite five.')).toBeInTheDocument();
+    expect(screen.getByText(/changed after you opened it/)).toBeVisible();
   });
 
   it('says so when the checklist is gone', async () => {

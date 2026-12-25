@@ -20,6 +20,8 @@ import {
   type MarkerState,
 } from '../../ui/components';
 import type { MotionCommand } from '../bridge';
+import { reconcileDeadline } from '../../core/deadlines';
+import { dateCitation, type DateCitation } from '../../core/view/explainDeadline';
 import { DeadlineEvidence, DeadlineReview } from './DeadlineReview';
 import {
   IdleView,
@@ -126,26 +128,28 @@ function confidenceReason(due: CourseTask['due']): string {
 }
 
 /** The receipt behind a date: what the page said, and how sure the parser was. */
-function DateReceipt({ task, now, send }: { task: CourseTask; now: Date; send: Send }) {
+function DateReceipt({ task, citation, now, send }: { task: CourseTask; citation: DateCitation; now: Date; send: Send }) {
   const [open, setOpen] = useState(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const { due, provenance } = task;
+  const { due } = task;
   return (
     <details className="mt-1 text-xs text-ink-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="min-h-6 cursor-pointer content-center">How Motion read this date</summary>
       <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l-2 border-edge pl-3">
-        <dt>Page said</dt>
-        <dd className="text-ink text-pretty break-words">{due.raw ? `“${due.raw}”` : 'No date text'}</dd>
+        <dt>{citation.own ? 'Source' : 'Page said'}</dt>
+        <dd className="text-ink text-pretty break-words">
+          {citation.own ? 'You set this date' : citation.quote ? `“${citation.quote}”` : 'No date text'}
+        </dd>
         <dt>Confidence</dt>
         <dd className="text-ink text-pretty">
           {CONFIDENCE_LABELS[due.confidence]}
           {due.confidence === 'high' && taskNeedsReview(task) ? ', but ' : ': '}
           {confidenceReason(due)}
         </dd>
-        <dt>Read</dt>
+        <dt>{citation.own ? 'Set' : 'Read'}</dt>
         <dd className="break-words text-ink">
-          {relativeUpdatedAt(due.lastObservedAt ?? provenance.capturedAt, now)} from{' '}
-          {sourceHost(provenance.sourceUrl)}
+          {relativeUpdatedAt(citation.readAt, now)}
+          {citation.own ? '' : ` from ${sourceHost(citation.provenance.sourceUrl)}`}
         </dd>
       </dl>
       {open ? <DeadlineEvidence task={task} now={now} timeZone={timeZone} send={send} /> : null}
@@ -178,6 +182,7 @@ function DeadlineItem({
   const dueConflict = task.dueConflict;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const needsReview = bucket === 'needsReview' || taskNeedsReview(task);
+  const citation = dateCitation(task, reconcileDeadline(task, { now, timeZone }));
   const dateLabel = dueDateLabel(task.due, timeZone);
   const previousLabel = movedFrom
     ? dueDateLabel({ iso: movedFrom.iso, timeAssumed: true }, timeZone)
@@ -219,18 +224,19 @@ function DeadlineItem({
       {needsReview ? (
         <>
           <p className="mt-1 text-xs text-attention text-pretty">{needsReviewReason(task)}</p>
-          {task.due.raw ? (
-            <p className="mt-1 text-xs text-attention text-pretty">Source text: {task.due.raw}</p>
+          {citation.quote ? (
+            <p className="mt-1 text-xs text-attention text-pretty">Source text: {citation.quote}</p>
           ) : null}
         </>
       ) : null}
+      {citation.own ? <p className="mt-1 text-xs text-ink-muted">You set this date.</p> : null}
       <SourceLink
         className="mt-2"
-        href={task.provenance.sourceUrl}
-        pageTitle={task.provenance.pageTitle}
-        quote={task.due.raw}
+        href={citation.provenance.sourceUrl}
+        pageTitle={citation.provenance.pageTitle}
+        quote={citation.quote}
       />
-      <DateReceipt task={task} now={now} send={send} />
+      <DateReceipt task={task} citation={citation} now={now} send={send} />
     </TrackItem>
   );
 }

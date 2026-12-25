@@ -195,8 +195,8 @@ it('flags what a new reading changed and lets the student settle it', async () =
 
   const target = { checklistId: checklist.id };
   expect(commands).toEqual([
-    { type: 'review-requirement', ...target, requirementId: first!.id, decision: 'keep' },
-    { type: 'review-requirement', ...target, requirementId: second!.id, decision: 'remove' },
+    { type: 'review-requirement', ...target, requirementId: first!.id, decision: 'keep', seen: { text: first!.text, noticedAt } },
+    { type: 'review-requirement', ...target, requirementId: second!.id, decision: 'remove', seen: { text: second!.text, noticedAt } },
     { type: 'add-requirement', ...target, text: 'Book the lab' },
   ]);
 });

@@ -7,11 +7,13 @@ import {
   checklistSchema,
   courseSchema,
   courseTaskSchema,
+  type Requirement,
   noteSchema,
   EXTRACTION_VERSION,
   type CourseTask,
   type PageType,
 } from '@/core/domain';
+import { statusRevision } from '@/core/status';
 import { agentSessionSchema } from '@/core/session';
 import { popupActionsFor } from '@/core/view';
 import { courseLinkSchema } from '@/core/graph';
@@ -471,6 +473,24 @@ describe('student corrections are additive', () => {
     expect(await repo.get(flagged.id)).toMatchObject({ status: 'todo', statusReview: null, statusEvidence: [{ source: 'student', claim: 'not-submitted' }] });
   });
 
+  it('refuses an answer about a completion that a page has since settled', async () => {
+    const repo = await tasksRepo();
+    const flagged = { ...task(), status: 'submitted' as const, statusReview: { reason: 'unverified-completion' as const, flaggedAt: '2025-09-01T00:00:00.000Z' } };
+    await repo.put(flagged);
+    const seen = statusRevision(flagged);
+    const reopened = {
+      ...flagged, status: 'todo' as const, statusReview: null,
+      statusEvidence: [{ claim: 'reopened' as const, raw: 'Reopened', source: 'lms-page' as const, provenance: flagged.provenance, observedAt: '2025-09-02T00:00:00.000Z' }],
+    };
+    await repo.put(reopened);
+    expect(await handleMessage({ type: 'confirm-completion', taskId: flagged.id, handedIn: true, seen })).toMatchObject({ updated: false });
+    expect((await repo.get(flagged.id))?.status).toBe('todo');
+
+    await repo.put(flagged);
+    expect(await handleMessage({ type: 'confirm-completion', taskId: flagged.id, handedIn: false, seen })).toEqual({ updated: true });
+    expect(await repo.get(flagged.id)).toMatchObject({ status: 'todo', statusReview: null, corrections: [{ field: 'status', correctedValue: 'todo' }] });
+  });
+
   it('applies a deadline answer to the stored evidence, and refuses a stale one', async () => {
     const repo = await tasksRepo();
     await repo.put(task());
@@ -917,10 +937,21 @@ describe('building a checklist from assignment instructions', () => {
     expect(items[0]!.change?.previousText).toBe('Write between 900 and 1200 words.');
 
     // An instruction still on the page cannot be removed; one the page dropped can.
-    const remove = (requirementId: string) =>
-      handleMessage({ type: 'review-requirement', checklistId, requirementId, decision: 'remove' });
-    expect(await remove(items[1]!.id)).toEqual({ checklist: null });
-    expect(await remove(items[2]!.id)).toMatchObject({ checklist: { items: { length: 4 } } });
+    const review = (item: Requirement, decision: 'keep' | 'remove') =>
+      handleMessage({
+        type: 'review-requirement', checklistId, requirementId: item.id, decision,
+        seen: { text: item.text, noticedAt: item.change?.noticedAt ?? null },
+      });
+    expect(await review(items[1]!, 'remove')).toEqual({ checklist: null });
+    expect(await review(items[2]!, 'remove')).toMatchObject({ checklist: { items: { length: 4 } } });
+
+    // A panel still showing 1000 to 1500 words cannot acknowledge a change after that.
+    page('Write between 1200 and 1800 words.', 'Include a labelled sketch map.', 'Upload one PDF file.');
+    await build();
+    expect(await review(items[0]!, 'keep')).toEqual({ checklist: null });
+    const current = (await checklists.get(checklistId))!.items[0]!;
+    expect(current).toMatchObject({ text: 'Write between 1200 and 1800 words.', change: { reviewed: false } });
+    expect(await review(current, 'keep')).toMatchObject({ checklist: { items: { 0: { change: { reviewed: true } } } } });
   });
 
   it('keeps a separate checklist for another page', async () => {
