@@ -199,6 +199,24 @@ async function studentTabShowing(
   return tab !== null && samePage(tab.url, url) ? (tabId as number) : null;
 }
 
+/** Two addresses of one course page, or the same address exactly. */
+function sameAddress(a: string, b: string): boolean {
+  return a === b || samePage(a, b);
+}
+
+/** The first address of each page; the same page is often linked several ways. */
+function distinctPages(urls: readonly string[]): string[] {
+  return urls.filter((url, index) => !urls.slice(0, index).some((earlier) => sameAddress(earlier, url)));
+}
+
+/** The tabs of this workspace that are open now, with what they show. */
+async function workspaceTabs(session: AgentSession, sessionKey: string, tabs: TabsCapability) {
+  const workspace = workspaceForBrowserSession(session.workspace, sessionKey);
+  const ids = [...workspace.ownedTabIds, ...workspace.adoptedTabIds].filter((id) => !workspace.releasedTabIds.includes(id));
+  const live = await Promise.all(ids.map(async (id) => ({ id, tab: await tabs.get(id) })));
+  return live.flatMap(({ id, tab }) => (tab ? [{ id, tab }] : []));
+}
+
 /** The page whose student tab started this workflow; it is never reopened. */
 function studentPage(context: StepContext): string | null {
   const url = context.workflow.params['url'];
@@ -258,11 +276,8 @@ async function bindPage(
     if (!sessionDestinationAllowed(url, input))
       return { kind: 'blocked', reason: 'Motion will only read a known safe LMS destination.' };
     const sessionKey = await services.tabs.sessionKey();
-    const workspace = workspaceForBrowserSession(session.workspace, sessionKey);
-    const inWorkspace = [...workspace.ownedTabIds, ...workspace.adoptedTabIds]
-      .filter((id) => !workspace.releasedTabIds.includes(id));
-    const live = await Promise.all(inWorkspace.map(async (id) => ({ id, tab: await services.tabs.get(id) })));
-    const open = live.find(({ tab }) => tab !== null && samePage(tab.url, url))?.id
+    const inWorkspace = await workspaceTabs(session, sessionKey, services.tabs);
+    const open = inWorkspace.find(({ tab }) => sameAddress(tab.url, url))?.id
       ?? (await studentTabShowing(context, url, services.tabs));
     if (open !== null) tabId = open;
     else {
@@ -306,14 +321,20 @@ function openTabCapability(services: CapabilityServices): StepCapability {
       return { kind: 'blocked', reason: 'Motion will only open a known safe LMS destination.' };
     // The student's own tab already shows the workflow's page.
     const current = studentPage(context);
-    const toOpen = current === null ? urls : urls.filter((url) => workspacePageUrl(url) !== current);
-    if (toOpen.length === 0)
+    const pages = distinctPages(current === null ? urls : urls.filter((url) => workspacePageUrl(url) !== current));
+    if (pages.length === 0)
       return { kind: 'done', result: 'Using the tab you already have open.', sourcesVisited: [] };
+    const sessionKey = await services.tabs.sessionKey();
+    const inWorkspace = await workspaceTabs(session, sessionKey, services.tabs);
+    const toOpen = pages.filter((url) => !inWorkspace.some(({ tab }) => sameAddress(tab.url, url)));
+    if (toOpen.length === 0)
+      return { kind: 'done', result: 'These pages are already open in this workspace.', sourcesVisited: [] };
     const tabIds: number[] = [];
-    for (const [index, url] of toOpen.entries()) {
+    for (const url of toOpen) {
       if (!(await context.stillCurrent()))
         return { kind: 'skipped', reason: 'Stopped before opening the next tab.' };
-      tabIds.push((await services.tabs.open(url, `${context.intentKey}:${index}`)).tabId);
+      // Numbered by place in the plan, so a resumed step finds the same tab.
+      tabIds.push((await services.tabs.open(url, `${context.intentKey}:${urls.indexOf(url)}`)).tabId);
     }
     if (!(await context.stillCurrent()))
       return { kind: 'skipped', reason: 'Stopped before grouping tabs.' };
@@ -321,7 +342,6 @@ function openTabCapability(services: CapabilityServices): StepCapability {
       { title: workspaceTitle(session), color: 'blue' },
       tabIds,
     );
-    const sessionKey = await services.tabs.sessionKey();
     await updateSession(context, (latest) =>
       withOwnedTabs(latest, sessionKey, groupId, tabIds, services.now().toISOString()));
     return {
