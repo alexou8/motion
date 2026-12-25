@@ -56,7 +56,8 @@ try {
     shots.push({ path, seconds });
   };
   const click = async (target, seconds = 0.7) => {
-    await target.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    // `nearest` leaves the panel's own frame alone, so its header stays in the picture.
+    await target.evaluate((element) => element.scrollIntoView({ block: 'nearest' }));
     await page.locator('.window').scrollIntoViewIfNeeded();
     const box = await target.boundingBox();
     await page.evaluate(({ x, y }) => {

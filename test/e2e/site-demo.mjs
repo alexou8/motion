@@ -18,7 +18,8 @@ const check = (label, condition) => {
 };
 
 async function open(options) {
-  const context = await browser.newContext(options);
+  // The demo's dates depend on the visitor's clock, so the checks fix one.
+  const context = await browser.newContext({ timezoneId: 'America/Toronto', ...options });
   const page = await context.newPage();
   const problems = [];
   const requests = [];
@@ -46,6 +47,38 @@ const highlighted = (page) =>
     return [...(view.CSS.highlights.get('motion-source') ?? [])].map(String).join('');
   });
 
+/**
+ * What of the first step a visitor can see in the window as it is: each part
+ * is inside the viewport and its frame, and not under the panel's own tabs.
+ */
+const clipped = (page) =>
+  page.evaluate(() => {
+    const seen = (frame, node) => {
+      const outer = frame.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const view = node.ownerDocument;
+      const [top, bottom] = [outer.top + box.top, outer.top + box.bottom];
+      const inside = box.height > 0 && box.top >= 0 && box.bottom <= frame.clientHeight && box.left >= 0 && box.right <= frame.clientWidth
+        && top >= 0 && bottom <= window.innerHeight;
+      // The element itself, not something drawn over it, is at each of its edges.
+      return inside && [box.top + 2, box.bottom - 2].every((y) => node.contains(view.elementFromPoint(box.left + box.width / 2, y))
+        || node.contains(view.elementFromPoint(box.left + 4, y)));
+    };
+    const panel = document.querySelector('#panel iframe');
+    const course = document.querySelector('#pages iframe:not(.is-hidden)');
+    const all = (root, selector, text) => [...root.querySelectorAll(selector)].filter((node) => text.test(node.textContent));
+    const parts = {
+      'the panel\u2019s own tabs': [panel, panel.contentDocument.querySelector('header')],
+      'the section heading': [panel, all(panel.contentDocument, 'h3', /^Check these dates/)[0]],
+      'the assignment': [panel, all(panel.contentDocument, 'h4', /^Site Survey Report$/)[0]],
+      'what is wrong': [panel, all(panel.contentDocument, 'li p', /disagree by/)[0]],
+      'the syllabus date': [panel, all(panel.contentDocument, '[aria-label="What each source says"] > li', /The syllabus/)[0]],
+      'the assignment list date': [panel, all(panel.contentDocument, '[aria-label="What each source says"] > li', /The assignment list/)[0]],
+      'the syllabus row': [course, all(course.contentDocument, 'tr', /Site Survey Report/)[0]],
+    };
+    return Object.entries(parts).filter(([, [frame, node]]) => !node || !seen(frame, node)).map(([name]) => name);
+  });
+
 try {
   {
     const { context, page, panel, problems, requests, step, run, shown } = await open({
@@ -58,7 +91,8 @@ try {
 
     await run(0);
     const card = panel.getByRole('listitem').filter({ has: panel.getByRole('heading', { name: 'Site Survey Report', level: 4 }) });
-    check('the first step is a syllabus that contradicts the assignment list', await card.getByText('The syllabus and the assignment list disagree by 2 days.').isVisible());
+    check('the first step is a syllabus that contradicts the assignment list', await card.getByText('The syllabus and the assignment list disagree by 43 hours.').isVisible());
+    check('a wide window shows both dates and the syllabus row, none of them cut off', (assert.deepEqual(await clipped(page), []), true));
     const sides = await card.getByRole('list', { name: 'What each source says' }).innerText();
     check('both wordings are shown', /Site Survey Report \| Due: .* 11:59 PM/.test(sides) && /Due on .* 11:59 PM UTC/.test(sides));
 
@@ -167,6 +201,7 @@ try {
     const topOf = (selector) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().top);
     check('390px puts the running window right below the first action', (await topOf('.window')) - (await bottomOf('.is-current .step-run')) < 120);
     await run(0);
+    check('390px shows both dates and the syllabus row together, none of them cut off', (assert.deepEqual(await clipped(page), []), true));
     for (const _ of [1, 2, 3, 4, 5]) {
       await page.locator('#next').click();
       await page.waitForFunction(() => !document.querySelector('#next').disabled);
@@ -175,6 +210,14 @@ try {
     check('390px still has no sideways scroll', (await overflow()) <= 0);
     check('the panel is usable at 390px', await panel.getByText('Motion is standing back').isVisible());
     assert.deepEqual(problems, []);
+    await context.close();
+  }
+
+  // Smaller windows: a laptop, and a phone with its browser bars showing.
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 664 }]) {
+    const { context, page, run } = await open({ viewport });
+    await run(0);
+    check(`${viewport.width} by ${viewport.height} shows the first step whole`, (assert.deepEqual(await clipped(page), []), true));
     await context.close();
   }
 

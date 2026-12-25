@@ -51,7 +51,18 @@ const context: SceneContext = {
   },
   panel,
   say,
+  showRow(text) {
+    get('split').classList.add('is-row');
+    const frame = pages.querySelector<HTMLIFrameElement>('iframe:not(.is-hidden)');
+    const row = [...(frame?.contentDocument?.querySelectorAll('tr') ?? [])].find((entry) => entry.textContent?.includes(text));
+    const { scrollX, scrollY } = window;
+    // With its headings when they fit, so the date is not a cell without a name.
+    row?.closest('table')?.scrollIntoView({ block: 'start' });
+    if (row && row.getBoundingClientRect().bottom > frame!.clientHeight) row.scrollIntoView({ block: 'center' });
+    window.scrollTo(scrollX, scrollY);
+  },
   async visit(page, { reload = false } = {}) {
+    get('split').classList.remove('is-row');
     if (!browser.listTabs().some((tab) => tab.id === visitorTab))
       visitorTab = browser.createTab(PAGES[page], true).id;
     else if (reload || browser.tab(visitorTab).url !== PAGES[page]) browser.navigate(visitorTab, PAGES[page]);
@@ -134,10 +145,10 @@ async function run(scene: Scene): Promise<void> {
   running = true;
   current = scene;
   say('Working in the panel…');
-  // On a narrow screen the guide sits above the window it is driving.
+  // Whatever the guide is about to show should not be below the fold.
   const frame = document.querySelector('.window')!;
-  if (frame.getBoundingClientRect().top > window.innerHeight * 0.4 || frame.getBoundingClientRect().top < 0)
-    frame.scrollIntoView({ block: 'start' });
+  const { top, bottom } = frame.getBoundingClientRect();
+  if (top < 0 || bottom > window.innerHeight) frame.scrollIntoView({ block: 'start' });
   renderGuide();
   try {
     await scene.run(context);

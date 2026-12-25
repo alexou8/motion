@@ -4,7 +4,8 @@ export interface PanelDriver {
   find(name: RegExp, selector?: string): HTMLElement | null;
   waitFor(name: RegExp, selector?: string): Promise<HTMLElement>;
   press(name: RegExp, selector?: string): Promise<HTMLElement>;
-  reveal(element: HTMLElement): void;
+  /** Scrolls the panel to an element: into the middle, or to the top with everything after it. */
+  reveal(element: HTMLElement, to?: 'center' | 'start'): void;
   send(message: string): Promise<void>;
 }
 
@@ -12,6 +13,8 @@ const CONTROL = 'button, a[href], summary, [role="button"]';
 /** The workspace composer, as opposed to the one that starts a workspace. */
 export const COMPOSER = 'form[aria-label="Send a message"]';
 const TIMEOUT_MS = 10_000;
+/** A little air, so a heading brought to the top does not touch the panel's tabs. */
+const START_GAP_PX = 8;
 
 export function until<T>(read: () => T | null | undefined | false, what: string): Promise<T> {
   const startedAt = Date.now();
@@ -42,11 +45,18 @@ export function createPanelDriver(frame: () => HTMLIFrameElement | null): PanelD
   const waitFor = (name: RegExp, selector?: string) =>
     until(() => find(name, selector), `${name.source} in the panel`);
 
-  /** Scrolls inside the panel only; the page around it stays where it is. */
-  const reveal = (element: HTMLElement) => {
-    const { scrollX, scrollY } = window;
-    element.scrollIntoView({ block: 'center' });
-    window.scrollTo(scrollX, scrollY);
+  /**
+   * Scrolls the panel's own list and nothing around it. `scrollIntoView` moves
+   * every ancestor, including the shell that keeps the panel's tabs in place.
+   */
+  const reveal = (element: HTMLElement, to: 'center' | 'start' = 'center') => {
+    const { documentElement, defaultView } = element.ownerDocument;
+    let scroller = element.parentElement;
+    while (scroller && !/auto|scroll/.test(defaultView!.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    scroller ??= documentElement;
+    const box = element.getBoundingClientRect();
+    const above = to === 'start' ? START_GAP_PX : (scroller.clientHeight - box.height) / 2;
+    scroller.scrollTop += box.top - scroller.getBoundingClientRect().top - above;
   };
 
   return {

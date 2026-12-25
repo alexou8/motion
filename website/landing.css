@@ -90,6 +90,8 @@ footer p { flex: 1 1 20rem; margin: 0; }
   .top, main, footer { padding-inline: 1rem; }
   .intro, .facts { grid-template-columns: minmax(0, 1fr); }
   .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 17rem 34rem; height: auto; }
+  /* A step that points at one row of the page needs only that much of it. */
+  .split.is-row { grid-template-rows: 9rem 34rem; }
   .panel { border-left: 0; border-top: 2px solid var(--color-edge); }
   .tag { white-space: normal; text-align: right; }
 }
@@ -97,4 +99,10 @@ footer p { flex: 1 1 20rem; margin: 0; }
   .top nav { gap: 1rem; }
   .bar { flex-direction: column; align-items: stretch; gap: 0; }
   .tag { text-align: left; }
+}
+@media (max-width: 52rem) and (max-height: 46rem) {
+  /* A phone with its browser bars showing: the row, its headings and both dates still fit. */
+  .split.is-row { grid-template-rows: 7rem 34rem; }
+  .window:has(.is-row) .address { display: none; }
+  .window { scroll-margin-top: 0; }
 }

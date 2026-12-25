@@ -14,6 +14,8 @@ export interface SceneContext {
   panel: PanelDriver;
   /** Shows a course page in the visitor's own tab. */
   visit(page: PageName, options?: { reload?: boolean }): Promise<void>;
+  /** Brings a table row of the open course page into view, giving the panel the room. */
+  showRow(text: string): void;
   say(message: string): void;
 }
 
@@ -63,13 +65,16 @@ export const SCENES: readonly Scene[] = [
     body: `This course gives two dates for the ${ASSIGNMENT_TITLE}: one in the assignment list, another in the syllabus table. Motion reads both pages and shows them side by side. Reminders use the earlier date until you pick one.`,
     action: 'Read both pages',
     async run(context) {
-      const { panel, visit, say } = context;
+      const { panel, visit, showRow, say } = context;
       if (!panel.find(DISAGREE, STATEMENT)) {
         await readAssignments(context);
         await visit('syllabus');
         await panel.press(/^Read this page/);
       }
-      panel.reveal((await panel.waitFor(DISAGREE, STATEMENT)).closest('li')!);
+      await panel.waitFor(DISAGREE, STATEMENT);
+      await visit('syllabus');
+      showRow(ASSIGNMENT_TITLE);
+      panel.reveal(await panel.waitFor(/^Check these dates/, 'h3'), 'start');
       say('Each date keeps its exact wording and a link to the page. Choose one, or set your own. No AI decides this.');
     },
     isDone: ({ panel }) => panel.find(DISAGREE, STATEMENT) !== null,
