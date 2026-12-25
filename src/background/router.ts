@@ -20,6 +20,8 @@ import {
   toRequirements,
   unsupportedClaims,
 } from '@/core/assist';
+import { dueFromStudent, ledgerOf, localZone, openReadingIds, resolveDeadline, type DeadlineResolution } from '@/core/deadlines';
+import { studentStatus } from '@/core/status';
 import { explainAvailability, type LanguageModelCapability } from '@/platform/languageModel';
 import { approvalRequestSchema } from '@/core/policy';
 import { openDatabase } from '@/core/storage/db';
@@ -115,6 +117,8 @@ export async function handleMessage(message: Message, tabId?: number): Promise<u
     }
     case 'correct-task':
       return handleCorrection(message);
+    case 'resolve-deadline':
+      return handleResolveDeadline(message);
     case 'create-note':
       return handleCreateNote(message);
     case 'build-checklist':
@@ -421,9 +425,7 @@ export async function upsertExtractedRecords(incomingCourses: Course[], incoming
 
   // Observations arrive before these database writes. A content-free revision
   // wakes an open panel only after the saved coursework is ready to read.
-  if (incomingCourses.length > 0 || written > 0) {
-    await chrome.storage.session.set({ 'motion.courseworkRevision': crypto.randomUUID() });
-  }
+  if (incomingCourses.length > 0 || written > 0) await announceCourseworkChange();
 
   return { courses: incomingCourses.length, tasks: written };
 }
@@ -559,8 +561,13 @@ async function handleCorrection(
         if (typeof message.value !== 'string') return null;
         return { ...next, title: message.value, corrections: [...task.corrections, { field: 'title', originalValue: task.title, correctedValue: message.value, correctedAt: now }] };
       case 'dueIso': {
-        const value = typeof message.value === 'string' ? message.value : null;
-        return { ...next, due: { ...task.due, iso: value, confidence: 'confirmed' as const }, corrections: [...task.corrections, { field: 'due.iso', originalValue: task.due.iso, correctedValue: value, correctedAt: now }] };
+        const options = { now: new Date(now), timeZone: localZone() };
+        if (typeof message.value !== 'string') return resolveDeadline(task, { kind: 'reopen' }, options);
+        return resolveDeadline(task, {
+          kind: 'correct',
+          due: { ...task.due, iso: message.value, confidence: 'confirmed' },
+          seen: openReadingIds(ledgerOf(task).readings),
+        }, options);
       }
       case 'weight': {
         if (typeof message.value !== 'number' && message.value !== null) return null;
@@ -569,11 +576,40 @@ async function handleCorrection(
       case 'status': {
         const parsed = courseTaskSchema.shape.status.safeParse(message.value);
         if (!parsed.success) return null;
-        return { ...next, status: parsed.data, corrections: [...task.corrections, { field: 'status', originalValue: task.status, correctedValue: parsed.data, correctedAt: now }] };
+        return { ...next, ...studentStatus(task, parsed.data, now), corrections: [...task.corrections, { field: 'status', originalValue: task.status, correctedValue: parsed.data, correctedAt: now }] };
       }
     }
   });
+  if (updated) await announceCourseworkChange();
   return { updated: updated !== null };
+}
+
+/** Wakes an open panel once saved coursework is ready to read. Carries no content. */
+async function announceCourseworkChange(): Promise<void> {
+  await chrome.storage.session.set({ 'motion.courseworkRevision': crypto.randomUUID() });
+}
+
+/**
+ * Settles, or reopens, a question about a deadline. The answer is applied
+ * inside the task's own transaction, against the evidence as it stands then.
+ */
+async function handleResolveDeadline(
+  message: Extract<Message, { type: 'resolve-deadline' }>,
+): Promise<{ updated: boolean; reason?: string }> {
+  const options = { now: new Date(), timeZone: localZone() };
+  const { resolution } = message;
+  let answer: DeadlineResolution;
+  if (resolution.kind === 'correct') {
+    const due = dueFromStudent(resolution.date, resolution.time, options);
+    if (!due) return { updated: false, reason: 'That date or time does not exist. Check it and try again.' };
+    answer = { kind: 'correct', due, seen: resolution.seen };
+  } else answer = resolution;
+
+  const db = await openDatabase();
+  const updated = await updateTask(db, message.taskId, (task) => resolveDeadline(task, answer, options));
+  if (!updated) return { updated: false, reason: 'These dates have changed since you opened them. Check them again.' };
+  await announceCourseworkChange();
+  return { updated: true };
 }
 
 /**

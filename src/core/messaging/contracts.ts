@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { courseSchema, courseTaskSchema, pageContentSchema, pageTypeSchema } from '../domain';
+import { courseSchema, courseTaskSchema, MAX_DEADLINE_READINGS, pageContentSchema, pageTypeSchema } from '../domain';
 import { SESSION_MESSAGE_SCHEMAS } from './sessionContracts';
 import { popupActionSchema } from '../view/popup';
 import { DOCUMENT_MESSAGE_SCHEMAS } from '../documents/library';
@@ -171,6 +171,30 @@ export const correctTaskSchema = z.object({
   value: z.union([z.string().max(500), z.number(), z.null()]),
 });
 
+/** The student's answer about which date is right. The worker checks it still applies. */
+const readingIdSchema = z.string().min(1).max(700);
+const seenReadingsSchema = z.array(readingIdSchema).max(MAX_DEADLINE_READINGS);
+export const deadlineResolutionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('use-source'), readingId: readingIdSchema, seen: seenReadingsSchema }).strict(),
+  z.object({
+    kind: z.literal('correct'),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+    seen: seenReadingsSchema,
+  }).strict(),
+  z.object({ kind: z.literal('acknowledge-move'), readingId: readingIdSchema }).strict(),
+  z.object({ kind: z.literal('accept-suggestion'), readingId: readingIdSchema }).strict(),
+  z.object({ kind: z.literal('dismiss-suggestion'), readingId: readingIdSchema }).strict(),
+  z.object({ kind: z.literal('reopen') }).strict(),
+]);
+export type DeadlineResolutionMessage = z.infer<typeof deadlineResolutionSchema>;
+
+export const resolveDeadlineSchema = z.object({
+  type: z.literal('resolve-deadline'),
+  taskId: z.string().min(1).max(1_000),
+  resolution: deadlineResolutionSchema,
+});
+
 /* ---------------- the union ---------------- */
 
 export const messageSchema = z.discriminatedUnion('type', [
@@ -188,6 +212,7 @@ export const messageSchema = z.discriminatedUnion('type', [
   decideApprovalSchema,
   workflowCommandSchema,
   correctTaskSchema,
+  resolveDeadlineSchema,
   createNoteSchema,
   buildChecklistSchema,
   reviewDraftSchema,
@@ -221,6 +246,7 @@ export const ALLOWED_SENDERS: Record<MessageType, readonly SenderRole[]> = {
   'decide-approval': ['extension-ui'],
   'workflow-command': ['extension-ui'],
   'correct-task': ['extension-ui'],
+  'resolve-deadline': ['extension-ui'],
   'create-note': ['extension-ui'],
   'build-checklist': ['extension-ui'],
   'review-draft': ['extension-ui'],

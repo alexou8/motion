@@ -1,7 +1,6 @@
 import type { CourseTask } from '../domain';
-import { isUndatedMaterial } from './coursework';
-
-const INACTIVE_STATUSES = new Set(['submitted', 'graded', 'archived']);
+import { belongsInDeadlines } from './coursework';
+import { deadlineInstant, isDated, usableZone } from '../deadlines';
 
 export type WeekStart = 'monday' | 'sunday';
 export type DeadlineWeekKey = 'overdue' | 'thisWeek' | 'nextWeek' | 'later';
@@ -22,6 +21,11 @@ function zonedDate(date: Date, timeZone: string): { year: number; month: number;
   }).formatToParts(date);
   const value = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
   return { year: value('year'), month: value('month'), day: value('day') };
+}
+
+/** A bare date names a day in the zone it was read in, not in the viewer's. */
+function dayZone(due: CourseTask['due'], timeZone: string): string {
+  return due.timeAssumed ? usableZone(due.timeZone, timeZone) : timeZone;
 }
 
 function dayIndex(date: { year: number; month: number; day: number }): number {
@@ -78,13 +82,13 @@ export function groupByWeek(
   };
 
   for (const task of tasks) {
-    if (INACTIVE_STATUSES.has(task.status) || task.archived || isUndatedMaterial(task)) continue;
-    if (!task.due.iso) {
+    if (!belongsInDeadlines(task, now, timeZone)) continue;
+    if (!isDated(task.due)) {
       groups.later.push(task);
       continue;
     }
-    const dueDay = dayIndex(zonedDate(new Date(task.due.iso), timeZone));
-    if (new Date(task.due.iso).getTime() < now.getTime()) groups.overdue.push(task);
+    const dueDay = dayIndex(zonedDate(new Date(task.due.iso), dayZone(task.due, timeZone)));
+    if (deadlineInstant(task.due, timeZone) < now.getTime()) groups.overdue.push(task);
     else if (dueDay < thisWeekStart + 7) groups.thisWeek.push(task);
     else if (dueDay < thisWeekStart + 14) groups.nextWeek.push(task);
     else groups.later.push(task);

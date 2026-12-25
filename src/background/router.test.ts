@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Message } from '@/core/messaging';
 
 /** The tab the mocked browser reports as active. */
 const ACTIVE_TAB = 3;
@@ -460,6 +461,31 @@ describe('student corrections are additive', () => {
     });
     // Nor is the raw source text.
     expect(stored?.due.raw).toBe('Due on Oct 14, 2025 11:59 PM');
+  });
+
+  it('settles a flagged completion with the student’s answer', async () => {
+    const repo = await tasksRepo();
+    const flagged = { ...task(), status: 'submitted' as const, statusReview: { reason: 'unverified-completion' as const, flaggedAt: '2025-09-01T00:00:00.000Z' } };
+    await repo.put(flagged);
+    await handleMessage({ type: 'correct-task', taskId: flagged.id, field: 'status', value: 'todo' });
+    expect(await repo.get(flagged.id)).toMatchObject({ status: 'todo', statusReview: null, statusEvidence: [{ source: 'student', claim: 'not-submitted' }] });
+  });
+
+  it('applies a deadline answer to the stored evidence, and refuses a stale one', async () => {
+    const repo = await tasksRepo();
+    await repo.put(task());
+    const answer = (resolution: Extract<Message, { type: 'resolve-deadline' }>['resolution']) =>
+      handleMessage({ type: 'resolve-deadline', taskId: task().id, resolution }) as Promise<{ updated: boolean; reason?: string }>;
+
+    expect(await answer({ kind: 'correct', date: '2025-10-20', time: '17:00', seen: [] })).toEqual({ updated: true });
+    const stored = await repo.get(task().id);
+    expect(stored?.deadlineDecision?.kind).toBe('correction');
+    expect(stored?.due).toMatchObject({ confidence: 'confirmed', zoneEvidence: 'explicit' });
+
+    expect(await answer({ kind: 'correct', date: '2025-02-30', time: null, seen: [] })).toMatchObject({ updated: false, reason: expect.stringMatching(/does not exist/) });
+    expect(await answer({ kind: 'use-source', readingId: 'gone', seen: [] })).toMatchObject({ updated: false, reason: expect.stringMatching(/have changed/) });
+    expect(await answer({ kind: 'reopen' })).toEqual({ updated: true });
+    expect((await repo.get(task().id))?.deadlineDecision).toBeNull();
   });
 
   it('records each correction rather than replacing the previous one', async () => {

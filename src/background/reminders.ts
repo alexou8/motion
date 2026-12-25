@@ -13,6 +13,7 @@ import {
   isSupersededByLaterOffset,
   planReminders,
   remainingCopy,
+  targetForPlan,
   type PlannedReminder,
 } from '@/core/reminders';
 import { openDatabase } from '@/core/storage/db';
@@ -217,10 +218,11 @@ export async function handleReminderAlarm(
     // fresh plan and by its exact id.
     const plan = planReminders(tasks, prefs, new Date(0), deps.timeZone()).find((item) => item.id === id);
     const currentNow = deps.now();
-    const currentTask = plan ? tasks.find((task) => task.id === plan.taskId) : undefined;
-    const currentDue = currentTask?.due.iso === null || currentTask?.due.iso === undefined
-      ? Number.NaN
-      : new Date(currentTask.due.iso).getTime();
+    const storedTask = plan ? tasks.find((task) => task.id === plan.taskId) : undefined;
+    // A disputed deadline has more than one date; this alarm belongs to one.
+    const target = storedTask && targetForPlan(id, storedTask, deps.timeZone());
+    const currentTask = target?.task;
+    const currentDue = target?.deadline ?? Number.NaN;
     if (!plan || !currentTask || plan.fireAt.getTime() > currentNow.getTime() || !Number.isFinite(currentDue) || currentDue <= currentNow.getTime()) {
       delete deferred[id];
       await writeDeferred(deps.storage, deferred);
@@ -252,7 +254,7 @@ export async function handleReminderAlarm(
       }
       return false;
     }
-    const { title, body } = remainingCopy(currentTask, currentNow, timeZone);
+    const { title, body } = remainingCopy(currentTask, currentNow, timeZone, target.disputed);
     await deps.notifications.create(`${REMINDER_NOTIFICATION_PREFIX}${id}`, {
       type: 'basic',
       iconUrl: 'src/assets/icons/icon-128.png',

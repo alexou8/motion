@@ -1,0 +1,426 @@
+import { describe, expect, it } from 'vitest';
+import { parseDueDate } from '../parse/dueDate';
+import { courseTaskSchema, MAX_DEADLINE_READINGS, type CourseTask, type DeadlineSource } from '../domain';
+import { applyReadings, dueFromStudent, mergeDeadline, openReadingIds, resolveDeadline, withCurrentDue } from './apply';
+import { reminderTargets } from './reminders';
+import { channelFor, ledgerFromLegacy, recordReadings, type NewReading } from './ledger';
+import { reconcileDeadline } from './verdict';
+
+// Synthetic course data throughout. No real course, person or identifier.
+const ZONE = 'America/Toronto';
+const SEP_1 = '2026-09-01T12:00:00.000Z';
+const SEP_5 = '2026-09-05T12:00:00.000Z';
+const SEP_8 = '2026-09-08T12:00:00.000Z';
+const at = (now: string) => ({ now: new Date(now), timeZone: ZONE });
+
+const PAGE_TYPE: Record<DeadlineSource, string> = {
+  'assignment-page': 'assignment', calendar: 'calendar', content: 'content-topic', announcement: 'announcements', student: 'assignment',
+};
+
+function read(source: DeadlineSource, raw: string, observedAt: string, extra: Partial<NewReading> = {}): NewReading {
+  const sourceUrl = `https://learn.example.edu/d2l/${PAGE_TYPE[source]}`;
+  return {
+    source,
+    channel: channelFor(source, sourceUrl),
+    role: 'due',
+    standing: 'observed',
+    due: { ...parseDueDate(raw, new Date(observedAt), ZONE), lastObservedAt: observedAt },
+    provenance: {
+      sourceUrl, pageTitle: 'Synthetic page', platformId: 'd2l', pageType: PAGE_TYPE[source], capturedAt: observedAt, extractionVersion: 2,
+    },
+    ...extra,
+  };
+}
+
+function blank(overrides: Partial<CourseTask> = {}): CourseTask {
+  return courseTaskSchema.parse({
+    id: 'd2l:1:assignment:1', courseId: 'd2l:1', title: 'Synthetic lab report', kind: 'assignment',
+    due: { iso: null, raw: '', zoneEvidence: 'none', timeAssumed: false, confidence: 'low' },
+    provenance: read('assignment-page', '', SEP_1).provenance,
+    deadlineReadings: [], createdAt: SEP_1, updatedAt: SEP_1, ...overrides,
+  });
+}
+
+/** Applies each visit in turn, the way pages are actually opened. */
+function visits(...readings: NewReading[]): CourseTask {
+  return readings.reduce((task, reading) => applyReadings(task, [reading], at(reading.due.lastObservedAt!)), blank());
+}
+
+const correct = (task: CourseTask, raw: string, now: string) =>
+  resolveDeadline(task, { kind: 'correct', due: parseDueDate(raw, new Date(now), ZONE), seen: openReadingIds(task.deadlineReadings!) }, at(now))!;
+
+const OCT_14 = '2026-10-15T03:59:00.000Z';
+const OCT_21 = '2026-10-22T03:59:00.000Z';
+
+describe('agreement', () => {
+  it('has nothing to say without a date', () => {
+    expect(reconcileDeadline(blank(), at(SEP_1)).state).toBe('none');
+  });
+
+  it('agrees when two sources give the same time', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('calendar', 'Due October 14, 2026 11:59 PM', SEP_5),
+    ), at(SEP_5));
+    expect(verdict.state).toBe('agreed');
+    expect(verdict.groups).toHaveLength(1);
+    expect(verdict.groups[0]?.readings).toHaveLength(2);
+  });
+
+  it('treats 11:59 PM and the midnight one minute later as one deadline', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('calendar', 'Due Oct 15, 2026 12:00 AM', SEP_1),
+    ), at(SEP_5));
+    expect(verdict.state).toBe('agreed');
+    expect(verdict.due.iso).toBe(OCT_14);
+  });
+
+  it('lets a bare date agree with a time on that day, and uses the time', () => {
+    const verdict = reconcileDeadline(visits(
+      read('content', 'due October 14, 2026', SEP_1),
+      read('assignment-page', 'Due Oct 14, 2026 5:00 PM', SEP_1),
+    ), at(SEP_5));
+    expect(verdict.state).toBe('agreed');
+    expect(verdict.due.iso).toBe('2026-10-14T21:00:00.000Z');
+  });
+
+  it('does not let a bare date hide two different times on the same day', () => {
+    const verdict = reconcileDeadline(visits(
+      read('content', 'due October 14, 2026', SEP_1),
+      read('assignment-page', 'Due Oct 14, 2026 5:00 PM', SEP_1),
+      read('calendar', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+    ), at(SEP_5));
+    expect(verdict.state).toBe('conflict');
+    expect(verdict.gap).toBe('6 hours 59 minutes');
+  });
+});
+
+describe('conflict', () => {
+  const conflicted = () => visits(
+    read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+    read('announcement', 'due October 14, 2026 at 11:59 PM', SEP_5),
+  );
+
+  it('names both dates, how far apart they are, and plans on the earlier', () => {
+    const verdict = reconcileDeadline(conflicted(), at(SEP_5));
+    expect(verdict.state).toBe('conflict');
+    expect(verdict.gap).toBe('7 days');
+    expect(verdict.groups.map((group) => group.lead.source)).toEqual(['announcement', 'assignment-page']);
+    expect(verdict.due.iso).toBe(OCT_14);
+  });
+
+  it('moves on to the later date once the earlier one has passed', () => {
+    const verdict = reconcileDeadline(conflicted(), at('2026-10-16T12:00:00.000Z'));
+    expect(verdict.state).toBe('conflict');
+    expect(verdict.due.iso).toBe(OCT_21);
+    expect(withCurrentDue(conflicted(), at('2026-10-16T12:00:00.000Z')).due.iso).toBe(OCT_21);
+  });
+
+  it('counts calendar days across a clock change', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 28, 2026 11:59 PM', SEP_1),
+      read('calendar', 'Due Nov 4, 2026 11:59 PM', SEP_1),
+    ), at(SEP_5));
+    expect(verdict.gap).toBe('7 days');
+  });
+
+  it('recognises 12:00 AM against 11:59 PM on the same date', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 14, 2026 12:00 AM', SEP_1),
+      read('calendar', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+    ), at(SEP_5));
+    expect(verdict).toMatchObject({ state: 'conflict', midnightSlip: true });
+    expect(verdict.due.iso).toBe('2026-10-14T04:00:00.000Z');
+  });
+
+  it('gives the same verdict whatever order the pages were opened in', () => {
+    const readings = [
+      read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+      read('announcement', 'due October 14, 2026 at 11:59 PM', SEP_1),
+      read('calendar', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+    ];
+    const verdicts = [readings, [...readings].reverse()].map((order) => reconcileDeadline(visits(...order), at(SEP_5)));
+    const shape = verdicts.map((verdict) => ({
+      state: verdict.state, due: verdict.due.iso, groups: verdict.groups.map((group) => group.readings.map((entry) => entry.source).sort()),
+    }));
+    expect(shape[0]).toEqual(shape[1]);
+  });
+
+  it('keeps last term’s syllabus out of it, and says so', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('content', 'due October 15, 2025', SEP_1),
+    ), at(SEP_5));
+    expect(verdict.state).not.toBe('conflict');
+    expect(verdict.setAside).toMatchObject([{ reason: 'other-term', reading: { source: 'content' } }]);
+  });
+
+  it('never compares an availability window with a deadline', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('calendar', 'Available until Oct 30, 2026 11:59 PM', SEP_1, { role: 'availability-end' }),
+    ), at(SEP_5));
+    expect(verdict.state).not.toBe('conflict');
+    expect(verdict.setAside).toMatchObject([{ reason: 'availability' }]);
+  });
+});
+
+describe('moved', () => {
+  const moved = () => visits(
+    read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+    read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_8),
+  );
+
+  it('reports the old date, the new date and when it was noticed', () => {
+    const verdict = reconcileDeadline(moved(), at(SEP_8));
+    expect(verdict.state).toBe('moved');
+    expect(verdict.move).toMatchObject({
+      from: { due: { iso: OCT_14 } }, to: { due: { iso: OCT_21 } }, noticedAt: SEP_8, direction: 'later', gap: '7 days',
+    });
+    expect(verdict.due.iso).toBe(OCT_21);
+  });
+
+  it('is quiet once acknowledged, and speaks again on the next move', () => {
+    const seen = resolveDeadline(moved(), { kind: 'acknowledge-move', readingId: reconcileDeadline(moved(), at(SEP_8)).move!.to.id }, at(SEP_8))!;
+    expect(reconcileDeadline(seen, at(SEP_8)).state).not.toBe('moved');
+    const again = applyReadings(seen, [read('assignment-page', 'Due Oct 12, 2026 11:59 PM', '2026-09-10T12:00:00.000Z')], at('2026-09-10T12:00:00.000Z'));
+    expect(reconcileDeadline(again, at('2026-09-10T12:00:00.000Z'))).toMatchObject({ state: 'moved', move: { direction: 'earlier' } });
+  });
+
+  it('does not call a calendar nobody reopened a contradiction', () => {
+    const task = visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('calendar', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_5),
+    );
+    const verdict = reconcileDeadline(task, at(SEP_5));
+    expect(verdict.state).toBe('moved');
+    expect(verdict.setAside).toMatchObject([{ reason: 'outdated', reading: { source: 'calendar' } }]);
+
+    const reread = applyReadings(task, [read('calendar', 'Due Oct 14, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    expect(reconcileDeadline(reread, at(SEP_8)).state).toBe('conflict');
+  });
+
+  it('does not report new wording, or a list row without the time, as a move', () => {
+    const task = visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('assignment-page', 'Due October 14, 2026', SEP_5),
+    );
+    expect(task.deadlineReadings).toHaveLength(1);
+    expect(reconcileDeadline(task, at(SEP_5))).toMatchObject({ move: null, due: { iso: OCT_14, timeAssumed: false } });
+  });
+
+  it('ignores an older tab reporting late', () => {
+    const task = visits(
+      read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_8),
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+    );
+    expect(reconcileDeadline(task, at(SEP_8)).due.iso).toBe(OCT_21);
+    expect(task.deadlineReadings).toHaveLength(1);
+  });
+});
+
+describe('uncertain', () => {
+  it.each([
+    ['a date with no time', 'Due October 14, 2026', 'date-only'],
+    ['a time with no zone', 'Due Oct 14, 2026 11:59 PM', 'no-zone'],
+    ['a year Motion filled in', 'Due Oct 14', 'year-inferred'],
+    ['day and month that could be swapped', 'Due 10/11/2026 11:59 PM', 'ambiguous-format'],
+  ])('says so for %s', (_name, raw, caveat) => {
+    const verdict = reconcileDeadline(visits(read('assignment-page', raw, SEP_1)), at(SEP_1));
+    expect(verdict.state).toBe('uncertain');
+    expect(verdict.caveats).toContain(caveat);
+  });
+
+  it('is settled by a stated zone', () => {
+    const verdict = reconcileDeadline(visits(read('assignment-page', 'Due Oct 14, 2026 11:59 PM America/Toronto', SEP_1)), at(SEP_1));
+    expect(verdict).toMatchObject({ state: 'agreed', caveats: [] });
+  });
+
+  it('reports text it could not read as a date', () => {
+    const task = mergeDeadline(blank(), blank({ due: { iso: null, raw: 'Due in week five', zoneEvidence: 'none', timeAssumed: false, confidence: 'low' } }), at(SEP_1));
+    expect(reconcileDeadline(task, at(SEP_1))).toMatchObject({ state: 'uncertain', caveats: ['unreadable'] });
+  });
+
+  it('shows a less certain later reading without applying it', () => {
+    const verdict = reconcileDeadline(visits(
+      read('assignment-page', 'Due Oct 14, 2026 11:59 PM', SEP_1),
+      read('assignment-page', 'Due Oct 21 11:59 PM', SEP_5),
+    ), at(SEP_5));
+    expect(verdict.state).toBe('uncertain');
+    expect(verdict.due.iso).toBe(OCT_14);
+    expect(verdict.setAside).toMatchObject([{ reason: 'weaker-reading' }]);
+  });
+
+  it('keeps a bare date alive until the end of its day', () => {
+    const task = visits(
+      read('content', 'due October 14, 2026', SEP_1),
+      read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+    );
+    expect(reconcileDeadline(task, at('2026-10-14T22:00:00.000Z')).due.timeAssumed).toBe(true);
+    expect(reconcileDeadline(task, at('2026-10-15T04:30:00.000Z')).due.iso).toBe(OCT_21);
+  });
+});
+
+describe('the student decides', () => {
+  const conflicted = () => visits(
+    read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+    read('announcement', 'due October 14, 2026 at 11:59 PM', SEP_1),
+  );
+  const choose = (task: CourseTask, source: DeadlineSource, now = SEP_5) =>
+    resolveDeadline(task, { kind: 'use-source', readingId: task.deadlineReadings!.find((entry) => entry.source === source && !entry.supersededAt)!.id, seen: openReadingIds(task.deadlineReadings!) }, at(now))!;
+
+  it('settles on the chosen source and survives rescans', () => {
+    let task = choose(conflicted(), 'assignment-page');
+    task = applyReadings(task, [read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    task = applyReadings(task, [read('announcement', 'due October 14, 2026 at 11:59 PM', SEP_8)], at(SEP_8));
+    const verdict = reconcileDeadline(task, at(SEP_8));
+    expect(verdict.state).not.toBe('conflict');
+    expect(verdict.due.iso).toBe(OCT_21);
+    expect(verdict.decidedByStudent).toBe(true);
+    expect(verdict.setAside).toMatchObject([{ reason: 'overruled', reading: { source: 'announcement' } }]);
+  });
+
+  it('follows the chosen source when it moves, and says it moved', () => {
+    const task = applyReadings(choose(conflicted(), 'assignment-page'), [read('assignment-page', 'Due Oct 28, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    expect(reconcileDeadline(task, at(SEP_8))).toMatchObject({ state: 'moved', due: { iso: '2026-10-29T03:59:00.000Z' } });
+  });
+
+  it('reopens when another source says something new', () => {
+    const task = applyReadings(choose(conflicted(), 'assignment-page'), [read('calendar', 'Due Oct 9, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    expect(reconcileDeadline(task, at(SEP_8))).toMatchObject({ state: 'conflict', due: { iso: '2026-10-10T03:59:00.000Z' } });
+  });
+
+  it('keeps a correction through rescans of the date it corrected', () => {
+    let task = correct(conflicted(), 'Oct 16, 2026 5:00 PM', SEP_5);
+    task = applyReadings(task, [read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    // The calendar repeating the date already overruled is not news either.
+    task = applyReadings(task, [read('calendar', 'Due Oct 21, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    const verdict = reconcileDeadline(task, at(SEP_8));
+    expect(verdict).toMatchObject({ state: 'agreed', decidedByStudent: true, due: { iso: '2026-10-16T21:00:00.000Z', confidence: 'confirmed' } });
+  });
+
+  it('never lets a correction hide a later instructor change', () => {
+    const task = applyReadings(correct(conflicted(), 'Oct 16, 2026 5:00 PM', SEP_5), [read('assignment-page', 'Due Oct 12, 2026 11:59 PM', SEP_8)], at(SEP_8));
+    const verdict = reconcileDeadline(task, at(SEP_8));
+    expect(verdict.state).toBe('conflict');
+    expect(verdict.due.iso).toBe('2026-10-13T03:59:00.000Z');
+    expect(task.dueConflict?.observed.iso).toBe('2026-10-13T03:59:00.000Z');
+  });
+
+  it('can be undone, and corrected again to the same date', () => {
+    const corrected = correct(conflicted(), 'Oct 16, 2026 5:00 PM', SEP_5);
+    const reopened = resolveDeadline(corrected, { kind: 'reopen' }, at(SEP_8))!;
+    expect(reconcileDeadline(reopened, at(SEP_8)).state).toBe('conflict');
+    expect(reconcileDeadline(correct(reopened, 'Oct 16, 2026 5:00 PM', SEP_8), at(SEP_8)).decidedByStudent).toBe(true);
+  });
+
+  it('refuses to act on a reading that has been replaced', () => {
+    const task = conflicted();
+    const id = task.deadlineReadings!.find((entry) => entry.source === 'assignment-page')!.id;
+    const moved = applyReadings(task, [read('assignment-page', 'Due Oct 28, 2026 11:59 PM', SEP_5)], at(SEP_5));
+    expect(resolveDeadline(moved, { kind: 'use-source', readingId: id, seen: [] }, at(SEP_5))).toBeNull();
+    expect(resolveDeadline(moved, { kind: 'use-source', readingId: 'unknown', seen: [] }, at(SEP_5))).toBeNull();
+  });
+});
+
+describe('a stale panel', () => {
+  it('does not settle a date that arrived after it was drawn', () => {
+    const drawn = visits(
+      read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+      read('announcement', 'due October 14, 2026 at 11:59 PM', SEP_1),
+    );
+    const seen = openReadingIds(drawn.deadlineReadings!);
+    const since = applyReadings(drawn, [read('calendar', 'Due Oct 9, 2026 11:59 PM', SEP_5)], at(SEP_5));
+    const readingId = drawn.deadlineReadings!.find((entry) => entry.source === 'assignment-page')!.id;
+    const decided = resolveDeadline(since, { kind: 'use-source', readingId, seen }, at(SEP_5))!;
+    expect(reconcileDeadline(decided, at(SEP_5))).toMatchObject({ state: 'conflict', due: { iso: '2026-10-10T03:59:00.000Z' } });
+  });
+});
+
+describe('a date the student types', () => {
+  it('is taken in their own zone, without hedging', () => {
+    expect(dueFromStudent('2026-10-16', '17:00', at(SEP_1))).toMatchObject({ iso: '2026-10-16T21:00:00.000Z', zoneEvidence: 'explicit', timeAssumed: false });
+    expect(dueFromStudent('2026-10-16', null, at(SEP_1))).toMatchObject({ iso: '2026-10-16T04:00:00.000Z', timeAssumed: true });
+  });
+  it('is refused when it does not exist', () => {
+    expect(dueFromStudent('2026-02-30', '17:00', at(SEP_1))).toBeNull();
+    expect(dueFromStudent('2026-03-08', '02:30', at(SEP_1))).toBeNull();
+  });
+});
+
+describe('reminders', () => {
+  it('cover the later date only once the earlier has passed', () => {
+    const targets = reminderTargets(visits(
+      read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+      read('announcement', 'due October 14, 2026 at 11:59 PM', SEP_1),
+    ), ZONE);
+    expect(targets.map((target) => [target.task.due.iso, target.notBefore, target.disputed])).toEqual([
+      [OCT_14, 0, true], [OCT_21, Date.parse(OCT_14), true],
+    ]);
+  });
+});
+
+describe('suggestions', () => {
+  const suggested = () => visits(
+    read('assignment-page', 'Due Oct 21, 2026 11:59 PM', SEP_1),
+    read('content', 'due October 14, 2026', SEP_1, { standing: 'suggested', match: 'Mentions "lab report"' }),
+  );
+
+  it('are offered and never applied', () => {
+    const verdict = reconcileDeadline(suggested(), at(SEP_5));
+    expect(verdict.state).not.toBe('conflict');
+    expect(verdict.due.iso).toBe(OCT_21);
+    expect(verdict.suggestions).toHaveLength(1);
+  });
+
+  it('count as evidence once accepted, and stay gone once dismissed', () => {
+    const readingId = suggested().deadlineReadings!.find((entry) => entry.standing === 'suggested')!.id;
+    const accepted = resolveDeadline(suggested(), { kind: 'accept-suggestion', readingId }, at(SEP_5))!;
+    expect(reconcileDeadline(accepted, at(SEP_5)).state).toBe('conflict');
+
+    const dismissed = resolveDeadline(suggested(), { kind: 'dismiss-suggestion', readingId }, at(SEP_5))!;
+    const reread = applyReadings(dismissed, [read('content', 'due October 14, 2026', SEP_8, { standing: 'suggested' })], at(SEP_8));
+    expect(reconcileDeadline(reread, at(SEP_8)).suggestions).toHaveLength(0);
+  });
+});
+
+describe('the ledger', () => {
+  it('closes a text date only when the page states another in its place', () => {
+    const both = recordReadings([], [read('content', 'due Oct 14, 2026', SEP_1), read('content', 'due Oct 28, 2026', SEP_1)]);
+    expect(both.every((entry) => entry.supersededAt === null)).toBe(true);
+    const silent = recordReadings(both, [read('content', 'due Oct 14, 2026', SEP_5)]);
+    expect(silent.every((entry) => entry.supersededAt === null)).toBe(true);
+    const changed = recordReadings(both, [read('content', 'due Oct 14, 2026', SEP_5), read('content', 'due Oct 30, 2026', SEP_5)]);
+    expect(changed.filter((entry) => entry.supersededAt !== null).map((entry) => entry.due.raw)).toEqual(['due Oct 28, 2026']);
+  });
+
+  it('stays bounded without dropping the date in force', () => {
+    let task = blank();
+    for (let day = 0; day < 90; day += 1) {
+      const when = new Date(Date.parse(SEP_1) + day * 3_600_000).toISOString();
+      const due = new Date(Date.UTC(2026, 9, 1 + day, 20)).toISOString();
+      task = applyReadings(task, [read('assignment-page', `Due ${due}`, when)], at(when));
+    }
+    expect(task.deadlineReadings!.length).toBeLessThanOrEqual(MAX_DEADLINE_READINGS);
+    expect(task.due.iso).toBe('2026-12-29T20:00:00.000Z');
+    expect(courseTaskSchema.safeParse(task).success).toBe(true);
+  });
+
+  it('rebuilds a correction and a later change from a row that predates it', () => {
+    const old = blank({
+      deadlineReadings: undefined, studentEdited: true,
+      due: { iso: '2026-10-16T21:00:00.000Z', raw: 'Due Oct 14', zoneEvidence: 'assumed-local', timeAssumed: false, confidence: 'confirmed' },
+      corrections: [{ field: 'due.iso', originalValue: OCT_14, correctedValue: '2026-10-16T21:00:00.000Z', correctedAt: SEP_5 }],
+      dueHistory: [{ iso: OCT_14, raw: 'Due Oct 14', observedAt: SEP_1, provenance: blank().provenance }],
+      dueConflict: { observed: { iso: OCT_21, raw: 'Due Oct 21', observedAt: SEP_8, provenance: blank().provenance } },
+    });
+    const { readings, decision } = ledgerFromLegacy(old);
+    expect(readings.map((entry) => [entry.source, entry.due.iso, entry.supersededAt !== null])).toEqual([
+      ['assignment-page', OCT_14, true], ['assignment-page', OCT_21, false], ['student', '2026-10-16T21:00:00.000Z', false],
+    ]);
+    expect(decision?.kind).toBe('correction');
+    expect(reconcileDeadline(old, at(SEP_8)).state).toBe('conflict');
+  });
+});

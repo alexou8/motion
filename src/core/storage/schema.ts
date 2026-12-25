@@ -1,3 +1,5 @@
+import { migrateTaskEvidence } from './migrateEvidence';
+
 /**
  * IndexedDB schema for Motion's local-first store.
  *
@@ -7,10 +9,11 @@
  * upgraded database: an interrupted upgrade is a real scenario in a browser.
  */
 
+
 export const DB_NAME = 'motion';
 
 /** Bump when adding a migration step. Must equal `MIGRATIONS.length`. */
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 export const STORE = {
   courses: 'courses',
@@ -125,6 +128,21 @@ export const MIGRATIONS: readonly MigrationStep[] = [
       ensureIndex(documents, 'byCourse', 'courseId');
       ensureIndex(documents, 'bySource', 'sourceUrl');
       ensureIndex(documents, 'byCapturedAt', 'capturedAt');
+    },
+  },
+  {
+    version: 5,
+    describe: 'Dates and completion as evidence; completions with no evidence are flagged for review.',
+    apply(db, transaction) {
+      const at = new Date().toISOString();
+      const cursorRequest = ensureStore(db, STORE.tasks, { keyPath: 'id' }, transaction).openCursor();
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) return;
+        const next = migrateTaskEvidence(cursor.value, at);
+        if (next) cursor.update(next);
+        cursor.continue();
+      };
     },
   },
 ];

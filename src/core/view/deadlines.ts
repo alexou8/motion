@@ -1,8 +1,5 @@
 import type { CourseTask } from '../domain';
-import { isUndatedMaterial } from './coursework';
-
-/** Statuses that no longer belong in any deadline bucket. */
-const INACTIVE_STATUSES = new Set(['submitted', 'graded', 'archived']);
+import { belongsInDeadlines, isUndatedMaterial } from './coursework';
 
 export interface DeadlineBuckets {
   today: CourseTask[];
@@ -48,7 +45,7 @@ export function deadlineBuckets(tasks: CourseTask[], now: Date, timeZone: string
   const today = calendarDay(now, formatter);
 
   for (const task of tasks) {
-    if (INACTIVE_STATUSES.has(task.status) || task.archived || isUndatedMaterial(task)) continue;
+    if (!belongsInDeadlines(task, now, timeZone)) continue;
 
     if (taskNeedsReview(task)) {
       buckets.needsReview.push(task);

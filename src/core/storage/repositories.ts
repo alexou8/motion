@@ -3,178 +3,45 @@ import type { AgentSession } from '../session';
 import { courseLinkSchema } from '../graph';
 import { STORE } from './schema';
 import { Repository } from './repository';
-import type { CourseTask, DueDate, DueHistoryEntry } from '../domain';
+import type { CourseTask } from '../domain';
 import { courseTaskSchema } from '../domain';
-
-const DUE_HISTORY_LIMIT = 10;
-
-function historyEntry(due: DueDate, observedAt: string, provenance: CourseTask['provenance']): DueHistoryEntry {
-  return { iso: due.iso, raw: due.raw, observedAt, provenance, confidence: due.confidence };
-}
-
-function appendHistory(history: CourseTask['dueHistory'], entry: DueHistoryEntry): CourseTask['dueHistory'] {
-  const last = history.at(-1);
-  if (last?.iso === entry.iso && last.raw === entry.raw && last.observedAt === entry.observedAt) return history;
-  return [...history, entry].slice(-DUE_HISTORY_LIMIT);
-}
-
-function lastObservedLmsDue(task: CourseTask): DueHistoryEntry {
-  if (task.dueConflict) return task.dueConflict.observed;
-  // The first correction is the original LMS observation. Later corrections
-  // start from the student's effective value and must never be relabelled as
-  // an LMS observation during a rescan.
-  const correctedDue = task.corrections.find((correction) => correction.field === 'due.iso');
-  if (!correctedDue) {
-    return historyEntry(task.due, task.due.lastObservedAt ?? task.updatedAt, task.provenance);
-  }
-  const historical = task.dueHistory.at(-1);
-  return {
-    iso: typeof correctedDue?.originalValue === 'string' ? correctedDue.originalValue : null,
-    raw: task.due.raw,
-    observedAt: task.due.lastObservedAt ?? task.updatedAt,
-    provenance: task.provenance,
-    confidence: historical?.confidence ?? 'high',
-  };
-}
-
-function correctedLmsDueIso(task: CourseTask): string | null | undefined {
-  const correction = task.corrections.find((entry) => entry.field === 'due.iso');
-  if (!correction) return undefined;
-  if (typeof correction.originalValue === 'string' || correction.originalValue === null) return correction.originalValue;
-  return undefined;
-}
+import { localZone, mergeDeadline, readingFromTask, recordReadings } from '../deadlines';
+import { reconcileStatus } from '../status';
 
 /**
- * Combines an extracted row with a stored task without losing a student's
- * correction. A moved LMS date is detected by its parsed instant, not its
- * presentation text, so harmless formatting changes do not create history.
+ * Combines an extracted row with a stored task, field by field.
+ *
+ * Each field has its own rule because each has its own evidence: completion is
+ * reconciled from what was said about it (src/core/status), the deadline from
+ * every date on record (src/core/deadlines), and a corrected title or weight
+ * simply stays corrected. Correcting one field never freezes another.
  */
 export function mergeExtractedTask(existing: CourseTask | null, incoming: CourseTask): CourseTask {
-  if (!existing) return incoming;
+  if (!existing) {
+    const reading = readingFromTask(incoming);
+    return { ...incoming, deadlineReadings: reading ? recordReadings([], [reading]) : [] };
+  }
 
-  // Learn can show a stale list row after an item has been submitted or graded.
-  // Never regress a terminal local status, while still accepting a newly
-  // observed submission for a student-edited task.
-  const status = ['submitted', 'graded'].includes(existing.status) && !['submitted', 'graded'].includes(incoming.status)
-    ? existing.status
-    : incoming.status;
+  const ownsText = existing.studentEdited
+    && (existing.corrections.length === 0 || existing.corrections.some(({ field }) => field === 'title' || field === 'weight'));
+  const deadline = mergeDeadline(existing, incoming, { now: new Date(incoming.updatedAt), timeZone: localZone() });
 
-  const base = {
+  return {
     ...incoming,
-    status,
+    ...reconcileStatus(existing, incoming),
+    title: ownsText ? existing.title : incoming.title,
+    weight: ownsText ? existing.weight : incoming.weight,
+    due: deadline.due,
+    dueHistory: deadline.dueHistory,
+    dueChangedAt: deadline.dueChangedAt,
+    dueConflict: deadline.dueConflict,
+    deadlineReadings: deadline.deadlineReadings,
+    deadlineDecision: deadline.deadlineDecision,
+    deadlineMoveSeenAt: existing.deadlineMoveSeenAt,
+    corrections: existing.corrections,
+    studentEdited: existing.studentEdited,
     createdAt: existing.createdAt,
-    dueHistory: existing.dueHistory,
-    dueChangedAt: existing.dueChangedAt,
-    dueConflict: existing.dueConflict,
   };
-
-  const statusCorrection = [...existing.corrections].reverse().find((correction) => correction.field === 'status');
-  // A later LMS terminal observation is authoritative for status. Older or
-  // non-terminal observations remain pinned to the student's correction.
-  const incomingIsTerminal = incoming.status === 'submitted' || incoming.status === 'graded';
-  const incomingIsNewer = statusCorrection !== undefined && incoming.updatedAt > statusCorrection.correctedAt;
-  if (statusCorrection && !(incomingIsTerminal && incomingIsNewer)) base.status = existing.status;
-
-  // A student-edited task is handled entirely below: it must never fall
-  // through to the generic weaker/undated-evidence guard, which does not
-  // know how to preserve title/weight/corrections/studentEdited.
-  if (existing.studentEdited) {
-    const hasDueCorrection = existing.corrections.some((correction) => correction.field === 'due.iso');
-    // Only a logged due.iso correction gives us an LMS value to compare
-    // against. Other student edits (title, weight, status) carry no due
-    // observation, so a rescan can't tell a real LMS move from a value that
-    // was simply set directly; keep the existing due as-is rather than
-    // fabricate a conflict.
-    if (!hasDueCorrection) {
-      return {
-        ...base,
-        title: existing.title,
-        due: existing.due,
-        weight: existing.weight,
-        corrections: existing.corrections,
-        studentEdited: true,
-      };
-    }
-
-    const correctedLmsIso = correctedLmsDueIso(existing);
-    // A weak/undated route sighting is not evidence that Learn moved a date.
-    // It must not create a conflict against the student's correction.
-    const confidenceRank = { low: 0, medium: 1, high: 2, confirmed: 3 } as const;
-    const previousLmsConfidence = lastObservedLmsDue(existing).confidence ?? 'high';
-    if (incoming.due.iso === null || confidenceRank[incoming.due.confidence] < confidenceRank[previousLmsConfidence]) {
-      return {
-        ...base,
-        title: existing.title,
-        due: existing.due,
-        weight: existing.weight,
-        corrections: existing.corrections,
-        studentEdited: true,
-      };
-    }
-    // If Learn moved back to the value the student originally corrected, the
-    // disagreement is resolved. Keep the superseded LMS observation in history.
-    if (
-      (correctedLmsIso !== undefined && correctedLmsIso === incoming.due.iso) ||
-      (existing.dueConflict !== null && existing.due.iso === incoming.due.iso && existing.dueConflict.observed.iso === incoming.due.iso)
-    ) {
-      return {
-        ...base,
-        title: existing.title,
-        due: existing.due,
-        weight: existing.weight,
-        corrections: existing.corrections,
-        studentEdited: true,
-        dueHistory: existing.dueConflict
-          ? appendHistory(existing.dueHistory, existing.dueConflict.observed)
-          : existing.dueHistory,
-        dueConflict: null,
-      };
-    }
-    const previousLmsDue = lastObservedLmsDue(existing);
-    if (previousLmsDue.iso !== incoming.due.iso) {
-      return {
-        ...base,
-        title: existing.title,
-        due: existing.due,
-        weight: existing.weight,
-        corrections: existing.corrections,
-        studentEdited: true,
-        dueHistory: appendHistory(existing.dueHistory, previousLmsDue),
-        dueConflict: { observed: historyEntry(incoming.due, incoming.due.lastObservedAt ?? incoming.updatedAt, incoming.provenance) },
-      };
-    }
-
-    return {
-      ...base,
-      title: existing.title,
-      due: existing.due,
-      weight: existing.weight,
-      corrections: existing.corrections,
-      studentEdited: true,
-    };
-  }
-
-  // SOL-17: an undated or lower-confidence sighting (e.g. a content-module
-  // link with no date) must never erase a previously observed due date.
-  const confidenceRank = { low: 0, medium: 1, high: 2, confirmed: 3 } as const;
-  const weakerOrUndated = incoming.due.iso === null || confidenceRank[incoming.due.confidence] < confidenceRank[existing.due.confidence];
-  if (weakerOrUndated && existing.due.iso !== null) {
-    return { ...base, due: existing.due, dueConflict: existing.dueConflict };
-  }
-
-  if (existing.due.iso !== incoming.due.iso) {
-    return {
-      ...base,
-      dueHistory: appendHistory(
-        existing.dueHistory,
-        historyEntry(existing.due, existing.due.lastObservedAt ?? existing.updatedAt, existing.provenance),
-      ),
-      dueChangedAt: incoming.due.lastObservedAt ?? incoming.updatedAt,
-      dueConflict: null,
-    };
-  }
-
-  return base;
 }
 
 /** Typed repository over the `sessions` store, validating on every read/write. */

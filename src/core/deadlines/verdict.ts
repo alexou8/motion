@@ -1,0 +1,277 @@
+import type { CourseTask, DeadlineReading, DeadlineSource, DueDate } from '../domain';
+import { civilTime, endOfCivilDay, usableZone } from './civil';
+import { agree, describeGap, isDated, isStartOfDaySlip, relate } from './compare';
+import { isStructured, ledgerOf } from './ledger';
+
+/**
+ * Compares everything a course has said about one deadline.
+ *
+ * Pure and deterministic: the same readings, decision and clock always give
+ * the same answer, and every exclusion carries the reason shown to the
+ * student. The one bias is deliberate. While sources disagree, the earliest
+ * date that has not passed drives reminders, because a reminder that comes too
+ * early costs less than one that comes too late.
+ */
+
+export type DeadlineState = 'none' | 'agreed' | 'conflict' | 'moved' | 'uncertain';
+
+export type Caveat =
+  | 'date-only'
+  | 'no-zone'
+  | 'zone-mismatch'
+  | 'midnight'
+  | 'year-inferred'
+  | 'ambiguous-format'
+  | 'unreadable'
+  | 'availability-only'
+  | 'weaker-reading';
+
+export type SetAsideReason = 'overruled' | 'outdated' | 'other-term' | 'ambiguous-format' | 'availability' | 'weaker-reading';
+
+export interface DateGroup {
+  /** The most precise wording of this date among its sources. */
+  lead: DeadlineReading;
+  readings: DeadlineReading[];
+  passed: boolean;
+}
+
+export interface DeadlineMove {
+  from: DeadlineReading;
+  to: DeadlineReading;
+  noticedAt: string;
+  direction: 'earlier' | 'later';
+  gap: string;
+  acknowledged: boolean;
+}
+
+export interface DeadlineVerdict {
+  state: DeadlineState;
+  /** What reminders and lists use. Falls back to the row's own date field. */
+  due: DueDate;
+  driver: DeadlineReading | null;
+  /** Distinct dates still in contention, earliest first. */
+  groups: DateGroup[];
+  /** How far apart the earliest and latest are, when there is a conflict. */
+  gap: string | null;
+  /** 12:00 AM at the start of a day against 11:59 PM at the end of it. */
+  midnightSlip: boolean;
+  move: DeadlineMove | null;
+  caveats: Caveat[];
+  setAside: { reading: DeadlineReading; reason: SetAsideReason }[];
+  suggestions: DeadlineReading[];
+  /** True while the student's own choice or correction is what applies. */
+  decidedByStudent: boolean;
+}
+
+export interface VerdictOptions {
+  now: Date;
+  timeZone: string;
+}
+
+type DatedReading = DeadlineReading & { due: DueDate & { iso: string } };
+const dated = (reading: DeadlineReading): reading is DatedReading => isDated(reading.due);
+
+/** A text date further than this from the LMS date is taken to be another term's. */
+const OTHER_TERM_MS = 180 * 86_400_000;
+/** An unacknowledged move stops being news after this long. */
+const MOVE_NEWS_MS = 14 * 86_400_000;
+
+const SOURCE_ORDER: readonly DeadlineSource[] = ['student', 'assignment-page', 'calendar', 'announcement', 'content'];
+
+/** The last moment a deadline can still be met. A bare date lasts all day. */
+export function deadlineInstant(due: DueDate & { iso: string }, timeZone: string): number {
+  return due.timeAssumed ? endOfCivilDay(due.iso, usableZone(due.timeZone, timeZone)) : Date.parse(due.iso);
+}
+
+function byPrecision(timeZone: string) {
+  return (a: DatedReading, b: DatedReading): number =>
+    Number(a.due.timeAssumed) - Number(b.due.timeAssumed) ||
+    deadlineInstant(a.due, timeZone) - deadlineInstant(b.due, timeZone) ||
+    Number(b.due.zoneEvidence === 'explicit') - Number(a.due.zoneEvidence === 'explicit') ||
+    SOURCE_ORDER.indexOf(a.source) - SOURCE_ORDER.indexOf(b.source) ||
+    a.id.localeCompare(b.id);
+}
+
+function group(readings: DatedReading[], { now, timeZone }: VerdictOptions): (DateGroup & { lead: DatedReading; readings: DatedReading[] })[] {
+  const groups: DatedReading[][] = [];
+  // Exact times first, so a bare date joins the time it matches rather than
+  // gluing two different times on the same day into one "agreement".
+  for (const reading of [...readings].sort(byPrecision(timeZone))) {
+    const home = groups.find((members) => agree(members[0]!.due, reading.due, timeZone));
+    if (home) home.push(reading);
+    else groups.push([reading]);
+  }
+  return groups
+    .map((members) => ({
+      lead: members[0]!,
+      readings: members,
+      passed: deadlineInstant(members[0]!.due, timeZone) < now.getTime(),
+    }))
+    .sort((a, b) => deadlineInstant(a.lead.due, timeZone) - deadlineInstant(b.lead.due, timeZone));
+}
+
+/**
+ * A source last read before another source moved away from the very date it
+ * shows. It is not disagreeing; it has not been looked at since.
+ */
+function isOutdated(reading: DatedReading, all: DatedReading[], timeZone: string): boolean {
+  return all.some(
+    (other) =>
+      other.channel !== reading.channel &&
+      isStructured(other.source) &&
+      other.supersededAt !== null &&
+      other.supersededAt > reading.lastObservedAt &&
+      agree(other.due, reading.due, timeZone) &&
+      // The other source must still be saying something else.
+      !all.some((now) => now.channel === other.channel && now.supersededAt === null && !now.tentative && agree(now.due, reading.due, timeZone)),
+  );
+}
+
+/** Follows a source the student chose through any later change it made. */
+function currentOf(id: string, readings: DeadlineReading[]): DeadlineReading | null {
+  let found = readings.find((entry) => entry.id === id);
+  for (let hops = 0; found?.supersededBy && hops < readings.length; hops += 1) {
+    const nextId = found.supersededBy;
+    const next = readings.find((entry) => entry.id === nextId);
+    if (!next) break;
+    found = next;
+  }
+  return found && found.supersededAt === null && found.standing === 'observed' ? found : null;
+}
+
+function findMove(members: DatedReading[], all: DatedReading[], options: VerdictOptions): Omit<DeadlineMove, 'acknowledged'> | null {
+  let latest: Omit<DeadlineMove, 'acknowledged'> | null = null;
+  for (const to of members) {
+    if (to.source === 'student') continue;
+    const from = all
+      .filter((entry) => entry.supersededBy === to.id && entry.standing === 'observed' && !entry.tentative)
+      .sort((a, b) => b.lastObservedAt.localeCompare(a.lastObservedAt))[0];
+    if (!from || agree(from.due, to.due, options.timeZone)) continue;
+    if (latest && latest.noticedAt >= to.firstObservedAt) continue;
+    latest = {
+      from,
+      to,
+      noticedAt: to.firstObservedAt,
+      direction: Date.parse(to.due.iso) < Date.parse(from.due.iso) ? 'earlier' : 'later',
+      gap: describeGap(from.due, to.due, options.timeZone),
+    };
+  }
+  return latest;
+}
+
+function caveatsFor(members: DatedReading[], timeZone: string): Caveat[] {
+  const lead = members[0]!;
+  const caveats: Caveat[] = [];
+  if (lead.role === 'availability-end') caveats.push('availability-only');
+  if (lead.due.confidence === 'low' && lead.role === 'due') caveats.push('ambiguous-format');
+  if (lead.source === 'student') return caveats;
+  if (lead.due.timeAssumed) caveats.push('date-only');
+  if (!members.some((entry) => entry.due.zoneEvidence === 'explicit')) caveats.push('no-zone');
+  if (members.some((entry) => relate(lead.due, entry.due, timeZone) === 'zone')) caveats.push('zone-mismatch');
+  if (!lead.due.timeAssumed && civilTime(lead.due.iso, usableZone(lead.due.timeZone, timeZone)).minute === 0)
+    caveats.push('midnight');
+  if (!members.some((entry) => /\b\d{4}\b/.test(entry.due.raw)) && members.every((entry) => entry.due.confidence !== 'high'))
+    caveats.push('year-inferred');
+  return caveats;
+}
+
+export function reconcileDeadline(task: CourseTask, options: VerdictOptions): DeadlineVerdict {
+  const { now, timeZone } = options;
+  const { readings, decision } = ledgerOf(task);
+  const all = readings.filter(dated);
+  const setAside: DeadlineVerdict['setAside'] = [];
+  const suggestions = all.filter((entry) => entry.standing === 'suggested' && entry.supersededAt === null);
+  const current = all.filter((entry) => entry.standing === 'observed' && entry.supersededAt === null);
+  const weaker = current.filter((entry) => entry.tentative);
+  for (const reading of weaker) setAside.push({ reading, reason: 'weaker-reading' });
+
+  // Use the best kind of evidence there is; anything lesser is shown beside it.
+  const settled = current.filter((entry) => !entry.tentative);
+  const tiers = [
+    settled.filter((entry) => entry.role === 'due' && entry.due.confidence !== 'low'),
+    settled.filter((entry) => entry.role === 'due' && entry.due.confidence === 'low'),
+    settled.filter((entry) => entry.role === 'availability-end'),
+  ];
+  const tier = tiers.findIndex((entries) => entries.length > 0);
+  for (const reading of tiers.slice(tier + 1).flat())
+    setAside.push({ reading, reason: reading.role === 'due' ? 'ambiguous-format' : 'availability' });
+
+  if (tier === -1) {
+    // Nothing dated was read. The row may still carry text no parser could use.
+    const unreadable = task.due.iso === null && task.due.raw.trim() !== '';
+    return {
+      state: unreadable ? 'uncertain' : 'none',
+      due: task.due, driver: null, groups: [], gap: null, midnightSlip: false, move: null,
+      caveats: unreadable ? ['unreadable'] : [],
+      setAside, suggestions, decidedByStudent: false,
+    };
+  }
+
+  let live = tiers[tier]!;
+  const followed = decision ? currentOf(decision.readingId, all) : null;
+  const chosen = live.find((entry) => entry.id === followed?.id) ?? null;
+
+  const outdated = live.filter((entry) => entry.id !== chosen?.id && isOutdated(entry, all, timeZone));
+  // Setting everything aside would leave no date at all, which helps no one.
+  if (outdated.length < live.length) {
+    live = live.filter((entry) => !outdated.includes(entry));
+    for (const reading of outdated) setAside.push({ reading, reason: 'outdated' });
+  }
+  const anchors = live.filter((entry) => isStructured(entry.source) || entry.source === 'student');
+  live = live.filter((entry) => {
+    if (entry.id === chosen?.id || isStructured(entry.source) || entry.source === 'student' || anchors.length === 0) return true;
+    const near = anchors.some((anchor) => Math.abs(Date.parse(anchor.due.iso) - Date.parse(entry.due.iso)) <= OTHER_TERM_MS);
+    if (!near) setAside.push({ reading: entry, reason: 'other-term' });
+    return near;
+  });
+
+  if (decision && chosen) {
+    const considered = all.filter((entry) => decision.basis.includes(entry.id));
+    live = live.filter((entry) => {
+      if (entry.id === chosen.id || agree(entry.due, chosen.due, timeZone)) return true;
+      // Overruled if it was on screen when the student decided, or if it is an
+      // LMS field repeating an LMS date they had already overruled.
+      const overruled =
+        decision.basis.includes(entry.id) ||
+        (isStructured(entry.source) && considered.some((known) => isStructured(known.source) && agree(known.due, entry.due, timeZone)));
+      if (overruled) setAside.push({ reading: entry, reason: 'overruled' });
+      return !overruled;
+    });
+  }
+
+  const groups = group(live, options);
+  const leading = groups.find((entry) => !entry.passed) ?? groups.at(-1)!;
+  const driver = leading.lead;
+  const conflict = groups.length > 1;
+  const found = findMove(leading.readings, all, options);
+  const move: DeadlineMove | null = found && {
+    ...found,
+    acknowledged:
+      (task.deadlineMoveSeenAt !== undefined && task.deadlineMoveSeenAt >= found.noticedAt) ||
+      Boolean(decision?.basis.includes(found.to.id)) ||
+      now.getTime() - Date.parse(found.noticedAt) > MOVE_NEWS_MS,
+  };
+  const caveats = caveatsFor(leading.readings, timeZone);
+  if (weaker.some((entry) => !agree(entry.due, driver.due, timeZone))) caveats.push('weaker-reading');
+
+  // Two sources giving the same time is agreement even if neither names a
+  // zone; one source on its own is not.
+  const independent = new Set(leading.readings.map((entry) => entry.channel)).size;
+  const doubts = caveats.filter((caveat) => caveat !== 'midnight' && !(caveat === 'no-zone' && independent > 1));
+
+  const first = groups[0]!;
+  const last = groups.at(-1)!;
+  return {
+    state: conflict ? 'conflict' : move && !move.acknowledged ? 'moved' : doubts.length > 0 ? 'uncertain' : 'agreed',
+    due: driver.due,
+    driver,
+    groups,
+    gap: conflict ? describeGap(first.lead.due, last.lead.due, timeZone) : null,
+    midnightSlip: conflict && isStartOfDaySlip(first.lead.due, last.lead.due, timeZone),
+    move,
+    caveats,
+    setAside,
+    suggestions,
+    decidedByStudent: chosen !== null && leading.readings.some((entry) => entry.id === chosen.id),
+  };
+}
