@@ -69,6 +69,7 @@ export function CourseworkView({
 }) {
   const [filters, setFilters] = useState<CourseworkFilters>(INITIAL_FILTERS);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [showFilters, setShowFilters] = useState(false);
   const courses = state.course
     ? [...state.courses.filter((course) => course.id !== state.course!.id), state.course]
     : state.courses;
@@ -76,11 +77,11 @@ export function CourseworkView({
   const tasks = state.tasks.filter((task) => !task.archived && task.status !== 'archived');
   const active = tasks.filter(isActiveTask);
   const results = filterCoursework(tasks, courses, filters);
-  const filtered =
-    filters.query !== '' ||
-    filters.courseId !== 'all' ||
-    filters.kind !== 'all' ||
-    filters.status !== 'active';
+  // Search stays in view, so only what the Filters button hides is counted on it.
+  const hiddenFilters = (['courseId', 'kind', 'status'] as const).filter(
+    (name) => filters[name] !== INITIAL_FILTERS[name],
+  ).length;
+  const filtered = filters.query !== '' || hiddenFilters > 0;
   const update = (next: Partial<CourseworkFilters>) => {
     setFilters((current) => ({ ...current, ...next }));
     setLimit(PAGE_SIZE);
@@ -91,10 +92,9 @@ export function CourseworkView({
   };
 
   return (
-    <div className="grid gap-5">
-      <div className="grid gap-1">
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="font-serif text-xl font-semibold">Your coursework</h1>
-        <p className="text-sm text-ink-muted">Assignments, quizzes and materials, together.</p>
         {tasks.length > 0 && state.connection === 'supported' ? (
           <Button
             variant="secondary"
@@ -119,11 +119,6 @@ export function CourseworkView({
           <dd>{tasks.filter((task) => task.kind === 'content').length}</dd>
         </div>
       </dl>
-      <p className="text-xs text-ink-muted">
-        {state.connection === 'supported'
-          ? 'Saved from pages Motion has read. Open a content module and read it to track its lectures and slides.'
-          : 'Showing saved coursework. Open a supported course page to read new items or refresh deadlines.'}
-      </p>
       {tasks.length === 0 ? (
         <div className="grid gap-3 border-t border-rule pt-4">
           <h2 className="text-md font-medium">Start with a course page</h2>
@@ -149,64 +144,75 @@ export function CourseworkView({
               <label htmlFor="coursework-search" className="text-sm font-medium">
                 Search coursework
               </label>
-              <input
-                id="coursework-search"
-                type="search"
-                value={filters.query}
-                onChange={(event) => update({ query: event.target.value })}
-                placeholder="Title or course name"
-                className="motion-coursework-input"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1 min-w-0">
-                <label htmlFor="coursework-course" className="text-xs font-medium">
-                  Course
-                </label>
-                <select
-                  id="coursework-course"
-                  value={filters.courseId}
-                  onChange={(event) => update({ courseId: event.target.value })}
-                  className="motion-coursework-input"
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="coursework-search"
+                  type="search"
+                  value={filters.query}
+                  onChange={(event) => update({ query: event.target.value })}
+                  placeholder="Title or course name"
+                  className="motion-coursework-input flex-1 basis-32"
+                />
+                <Button
+                  aria-expanded={showFilters}
+                  aria-controls="coursework-filters"
+                  onClick={() => setShowFilters((open) => !open)}
                 >
-                  <option value="all">All courses</option>
-                  {[...new Set(tasks.map((task) => task.courseId))].map((id) => (
-                    <option value={id} key={id}>
-                      {courseNames.get(id) ?? 'Unknown course'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid gap-1 min-w-0">
-                <label htmlFor="coursework-status" className="text-xs font-medium">
-                  Status
-                </label>
-                <select
-                  id="coursework-status"
-                  value={filters.status}
-                  onChange={(event) =>
-                    update({ status: event.target.value as CourseworkFilters['status'] })
-                  }
-                  className="motion-coursework-input"
-                >
-                  <option value="active">Active</option>
-                  <option value="completed">Submitted / graded</option>
-                  <option value="all">All statuses</option>
-                </select>
+                  {hiddenFilters > 0 ? `Filters (${hiddenFilters} active)` : 'Filters'}
+                </Button>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Coursework type">
-              {KINDS.map((kind) => (
-                <button
-                  key={kind.value}
-                  type="button"
-                  aria-pressed={filters.kind === kind.value}
-                  onClick={() => update({ kind: kind.value })}
-                  className="motion-coursework-filter"
-                >
-                  {kind.label}
-                </button>
-              ))}
+            <div id="coursework-filters" className={showFilters ? 'grid gap-3' : 'hidden'}>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-1 min-w-0">
+                  <label htmlFor="coursework-course" className="text-xs font-medium">
+                    Course
+                  </label>
+                  <select
+                    id="coursework-course"
+                    value={filters.courseId}
+                    onChange={(event) => update({ courseId: event.target.value })}
+                    className="motion-coursework-input"
+                  >
+                    <option value="all">All courses</option>
+                    {[...new Set(tasks.map((task) => task.courseId))].map((id) => (
+                      <option value={id} key={id}>
+                        {courseNames.get(id) ?? 'Unknown course'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid gap-1 min-w-0">
+                  <label htmlFor="coursework-status" className="text-xs font-medium">
+                    Status
+                  </label>
+                  <select
+                    id="coursework-status"
+                    value={filters.status}
+                    onChange={(event) =>
+                      update({ status: event.target.value as CourseworkFilters['status'] })
+                    }
+                    className="motion-coursework-input"
+                  >
+                    <option value="active">Active</option>
+                    <option value="completed">Submitted / graded</option>
+                    <option value="all">All statuses</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Coursework type">
+                {KINDS.map((kind) => (
+                  <button
+                    key={kind.value}
+                    type="button"
+                    aria-pressed={filters.kind === kind.value}
+                    onClick={() => update({ kind: kind.value })}
+                    className="motion-coursework-filter"
+                  >
+                    {kind.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
@@ -272,6 +278,11 @@ export function CourseworkView({
           ) : null}
         </>
       )}
+      <p className="text-xs text-ink-muted">
+        {state.connection === 'supported'
+          ? 'Saved from pages Motion has read. Open a content module and read it to track its lectures and slides.'
+          : 'Showing saved coursework. Open a supported course page to read new items or refresh deadlines.'}
+      </p>
     </div>
   );
 }

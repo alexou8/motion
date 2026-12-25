@@ -95,6 +95,11 @@ it('browses saved coursework away from the LMS using keyboard-accessible filters
     'href',
     material.provenance.sourceUrl,
   );
+  const filters = screen.getByRole('button', { name: 'Filters' });
+  expect(filters).toHaveAttribute('aria-expanded', 'false');
+  filters.focus();
+  await user.keyboard('{Enter}');
+  expect(filters).toHaveAttribute('aria-expanded', 'true');
   await user.selectOptions(screen.getByLabelText('Status'), 'completed');
   expect(screen.getByRole('heading', { name: assignment.title })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Reset filters' }));
@@ -104,6 +109,14 @@ it('browses saved coursework away from the LMS using keyboard-accessible filters
   await user.click(screen.getByRole('button', { name: 'Reset filters' }));
   await user.click(screen.getByRole('button', { name: 'Materials' }));
   expect(screen.getByRole('status')).toHaveTextContent('1 item');
+  await user.selectOptions(screen.getByLabelText('Status'), 'all');
+  await user.click(filters);
+  // What is filtered stays visible while the filters themselves are not. Search has its own field.
+  await user.type(screen.getByLabelText('Search coursework'), material.title);
+  expect(filters).toHaveAccessibleName('Filters (2 active)');
+  expect(filters).toHaveAttribute('aria-expanded', 'false');
+  await user.click(screen.getByRole('button', { name: 'Reset filters' }));
+  expect(filters).toHaveAccessibleName('Filters');
   expect(commands).toEqual([]);
 });
 
