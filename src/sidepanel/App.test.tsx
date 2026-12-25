@@ -720,6 +720,31 @@ describe('SessionView', () => {
     const sent = within(dialog).getByRole('region', { name: 'What it sends' });
     expect(sent).toHaveTextContent('My report\u2026 (9000 characters in all)');
     expect(sent).toHaveTextContent('A value the page keeps hidden');
+    expect(sent).toHaveTextContent('1 item you can check and 1 value the page keeps hidden');
+    expect(sent).not.toHaveTextContent('long list');
+  });
+
+  it('lists every answer of a long form first, warns about its length and counts the rest', async () => {
+    const user = userEvent.setup();
+    render(<App bridge={bridgeFor(withSession({ approvals: [{
+      ...approval,
+      reviewed: {
+        request: 'click' as const, origin: 'https://school.brightspace.com', page: 'p', role: 'button' as const, tag: 'button',
+        label: 'Submit', destination: 'https://school.brightspace.com/d2l/submit?db=12', contents: 'digest',
+      },
+      sends: [
+        { name: 'state', kind: 'hidden', value: '' },
+        ...Array.from({ length: 45 }, (_, index) => ({ name: `answer${index}`, kind: 'text' as const, value: `Answer ${index}` })),
+      ],
+      sendsMore: 41,
+    }] }))} now={NOW} />);
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    const sent = within(screen.getByRole('dialog')).getByRole('region', { name: 'What it sends' });
+    expect(sent).toHaveTextContent('45 items you can check and 42 values the page keeps hidden');
+    expect(sent).toHaveTextContent('Scroll through all of it before you confirm');
+    expect(sent).toHaveTextContent('And 41 more hidden values');
+    const terms = within(sent).getAllByRole('term').map((term) => term.textContent);
+    expect(terms.slice(0, 45)).toEqual(Array.from({ length: 45 }, (_, index) => `answer${index}`));
   });
 
   it('sends stop-generation while streaming', async () => {

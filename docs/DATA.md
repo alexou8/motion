@@ -128,7 +128,8 @@ transaction and refuses it if a page has been read since.
 
 While a question is open, `approvals.sends` holds the names and up to 300
 characters of each value the form would send, for the dialog to show. Hidden and
-password values are never copied. The list is removed when the student answers
+password values are never copied; up to 20 are named and `approvals.sendsMore`
+counts the rest. The list is removed when the student answers
 or the question expires. The stored fingerprint is a digest and contains no text.
 
 ## Checklists follow their page

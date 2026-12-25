@@ -11,7 +11,7 @@ import {
 
 /** A settled question no longer needs a copy of what would have been sent. */
 export function settled(request: ApprovalRequest): ApprovalRequest {
-  const { sends: _sends, ...rest } = request;
+  const { sends: _sends, sendsMore: _more, ...rest } = request;
   return rest;
 }
 
@@ -73,6 +73,8 @@ export const approvalRequestSchema = z.object({
    * soon as it is answered: Motion has no other use for a copy.
    */
   sends: z.array(sentEntrySchema).optional(),
+  /** How many hidden entries `sends` leaves out. */
+  sendsMore: z.number().int().positive().optional(),
   /** Why the student is being asked again, when an earlier answer was voided. */
   askedAgainBecause: z.string().max(500).optional(),
   /** The step's attempt number this approval was requested for. A retry gets a new attempt and therefore a new approval. */
@@ -201,6 +203,13 @@ export function isApprovalUsable(
   }
   if (request.expiresAt && new Date(request.expiresAt).getTime() <= now.getTime()) {
     return { usable: false, reason: 'This confirmation expired. Motion will ask again.' };
+  }
+  // The window runs from the answer, whatever expiry the record claims. An
+  // answer dated in the future says nothing about when it was given.
+  if (tier === 'fresh-confirmation') {
+    const age = now.getTime() - new Date(request.decidedAt ?? request.requestedAt).getTime();
+    if (!(age >= 0 && age < FRESH_APPROVAL_TTL_MS))
+      return { usable: false, reason: 'This confirmation is too old to act on. Motion will ask again.' };
   }
   if (binding) {
     if (!request.targetDigest || request.targetDigest !== binding.targetDigest) {

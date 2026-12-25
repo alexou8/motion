@@ -583,6 +583,103 @@ describe('content actor', () => {
       expect(JSON.stringify([review, reviewed])).not.toMatch(/4321|abc123/);
     });
 
+    /** jsdom never fires `formdata`, so the constructor does it here as a browser would. */
+    function withPageHandlers() {
+      const Native = FormData;
+      vi.stubGlobal('FormData', class extends Native {
+        constructor(owner?: HTMLFormElement, submitter?: HTMLElement | null) {
+          super(owner, submitter);
+          owner?.dispatchEvent(Object.assign(new Event('formdata', { bubbles: true }), { formData: this }));
+        }
+      });
+    }
+
+    it.each<[string, () => void]>([
+      ['sends it somewhere else', () => form().setAttribute('action', '/d2l/lms/dropbox/user/folder_delete.d2l?db=1')],
+      ['changes how it is sent', () => form().setAttribute('method', 'get')],
+      ['opens it in another window', () => form().setAttribute('target', 'other-frame')],
+      ['changes the encoding', () => form().setAttribute('enctype', 'text/plain')],
+      ['redirects the button', () => button().setAttribute('formaction', '/d2l/other')],
+      ['relabels the button', () => { button().textContent = 'Withdraw Assignment'; }],
+      ['switches the button off', () => { button().disabled = true; }],
+      ['takes the button away', () => button().remove()],
+      ['moves the button to another form', () => {
+        document.body.insertAdjacentHTML('beforeend', '<form id="other" method="post" action="/d2l/other"></form>');
+        button().setAttribute('form', 'other');
+      }],
+      ['rewrites an answer', () => { document.querySelector('textarea')!.value = 'Rewritten'; }],
+      ['starts an attempt', () => document.body.append('Time remaining: 10:00')],
+    ])('does nothing when the page %s while Motion makes its last check', async (_what, change) => {
+      withPageHandlers();
+      vi.stubGlobal('location', new URL('https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=363&db=1'));
+      const { click, submitted } = await approvedClick();
+      form().addEventListener('formdata', change);
+      expect(click().ok).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it('will not ask about a form that changes while it is being read, and asks once it has settled', async () => {
+      withPageHandlers();
+      const { actor, snapshot, handle } = await approvedClick();
+      form().addEventListener('formdata', () => form().setAttribute('action', '/d2l/lms/dropbox/user/settled.d2l?db=1'));
+      expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click')).toMatchObject({ ok: false, message: expect.stringMatching(/changed while/) });
+      expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click')).toMatchObject({
+        ok: true, target: { destination: 'https://school.brightspace.com/d2l/lms/dropbox/user/settled.d2l?db=1' },
+      });
+    });
+
+    it('will not ask about a form that says something different each time', async () => {
+      withPageHandlers();
+      const { actor, snapshot, handle } = await approvedClick();
+      let calls = 0;
+      form().addEventListener('formdata', (event) => (event as unknown as { formData: FormData }).formData.append('attempt', String(calls += 1)));
+      expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click')).toMatchObject({ ok: false, message: expect.stringMatching(/changed while/) });
+    });
+
+    it('never shows a hidden value or a password, whatever name it is sent under', async () => {
+      withPageHandlers();
+      const { actor, snapshot, handle } = await approvedClick(PAGE
+        .replace('name="send"', 'name="send" value="final"')
+        .replace('<textarea', `<input type="hidden" name="send" value="hidden-secret">
+          <input type="password" name="comments" value="password-secret">
+          <input name="shown" autocomplete="current-password" value="revealed-secret">
+          <input name="note" value="A note"><textarea`));
+      form().addEventListener('formdata', (event) => {
+        const { formData } = event as unknown as { formData: FormData };
+        formData.append('note', 'copy of password-secret');
+        formData.append('added', 'added-secret');
+      });
+      const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+      expect(JSON.stringify(review)).not.toMatch(/secret/);
+      expect(review).toMatchObject({ ok: true, sends: expect.arrayContaining([{ name: 'note', kind: 'text', value: 'A note', length: 6 }]) });
+    });
+
+    it('shows every answer on a long form and counts what it leaves out', async () => {
+      const hidden = Array.from({ length: 60 }, (_, index) => `<input type="hidden" name="state${index}" value="x">`).join('');
+      const answers = Array.from({ length: 45 }, (_, index) => `<input name="answer${index}" value="Answer ${index}">`).join('');
+      const { actor, snapshot, handle } = await approvedClick(PAGE.replace('<textarea', `${hidden}${answers}<textarea`));
+      const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+      if (!review.ok) throw new Error(review.message);
+      expect(review.sends!.filter(({ kind }) => kind === 'text').map(({ value }) => value))
+        .toEqual([...Array.from({ length: 45 }, (_, index) => `Answer ${index}`), 'First draft']);
+      // The page's own `folder` and the 60 above.
+      expect(review.sends!.filter(({ kind }) => kind === 'hidden').length + (review.sendsMore ?? 0)).toBe(61);
+    });
+
+    it('does not ask about a form with more answers than it can show', async () => {
+      const answers = Array.from({ length: 400 }, (_, index) => `<input name="answer${index}" value="Answer ${index}">`).join('');
+      await expect(approvedClick(PAGE.replace('</form>', `${answers}</form>`))).rejects.toThrow(/more answers than Motion can show/);
+    });
+
+    it('refuses a form that belongs to another discussion topic, which only the path names', async () => {
+      vi.stubGlobal('location', new URL('https://school.brightspace.com/d2l/le/363/discussions/topics/11/View'));
+      const to = (path: string) => PAGE.replace('/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1', path);
+      await expect(approvedClick(to('/d2l/le/363/discussions/topics/12/View'))).rejects.toThrow(/different item/);
+      await expect(approvedClick(to('/d2l/le/363/discussions/post.d2l?topicId=12'))).rejects.toThrow(/different item/);
+      await expect(approvedClick(to('/d2l/le/999/discussions/topics/11/View'))).rejects.toThrow(/different item/);
+      await expect(approvedClick(to('/d2l/le/363/discussions/topics/11/Reply'))).resolves.toBeTruthy();
+    });
+
     it('refuses a form that belongs to another assignment', async () => {
       vi.stubGlobal('location', new URL('https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=363&db=11'));
       await expect(approvedClick(PAGE.replace('?db=1"', '?ou=363&db=12"'))).rejects.toThrow(/different item/);
@@ -631,6 +728,23 @@ describe('content actor', () => {
       document.body.insertAdjacentHTML('beforeend', '<iframe src="/d2l/lms/quizzing/user/attempt/201"></iframe>');
       expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click').ok).toBe(false);
       expect(click()).toMatchObject({ ok: false, error: 'refused-restricted-context' });
+      expect(submitted).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['its text', (inner: Document) => { inner.body.textContent = 'Time remaining: 10:00'; }],
+      ['its title', (inner: Document) => { inner.title = 'Question 3 of 10'; }],
+    ])('stands back from an ordinary-looking frame that reads like an attempt by %s', async (_what, begin) => {
+      const { actor, snapshot, handle, click, submitted } = await approvedClick();
+      const inner = document.implementation.createHTMLDocument('Practice');
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      Object.defineProperty(frame, 'contentDocument', { value: inner });
+      expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click').ok).toBe(true);
+      begin(inner);
+      expect(actor.reviewTarget(snapshot.snapshotId, handle, 'click').ok).toBe(false);
+      expect(click()).toMatchObject({ ok: false, error: 'refused-restricted-context' });
+      expect(actor.buildSnapshot()).toMatchObject({ restricted: true, elements: [] });
       expect(submitted).not.toHaveBeenCalled();
     });
 

@@ -1,4 +1,4 @@
-import { identifierOf } from './d2lIdentifiers';
+import { identifierOf, pathIdentifiers, repeatsPath } from './d2lIdentifiers';
 
 /** DOM utilities are intentionally read-only; adapters run against the live LMS page. */
 
@@ -23,6 +23,16 @@ export function composedParent(element: Element): Element | null {
   if (element.parentElement) return element.parentElement;
   const root = element.getRootNode();
   return root instanceof ShadowRoot ? root.host : null;
+}
+
+/** What the student writes in, as opposed to what the page says. */
+export const EDITABLE_SELECTOR = '[contenteditable="" i], [contenteditable="true" i], [contenteditable="plaintext-only" i]';
+
+/** The nearest match at or above an element, looking out of shadow roots too. */
+export function composedClosest(element: Element, selector: string): Element | null {
+  let current: Element | null = element;
+  while (current && !current.matches(selector)) current = composedParent(current);
+  return current;
 }
 
 /** Link text can be projected through slots instead of stored on the anchor. */
@@ -115,10 +125,10 @@ export function attributeText(element: Element, names: readonly string[]): strin
 export function canonicalUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    const path = parsed.pathname.split('/');
-    const identity = [...parsed.searchParams].filter(
-      ([key, value]) => identifierOf(key) !== null && /^\d+$/.test(value) && !path.includes(value),
-    );
+    const identity = [...parsed.searchParams].filter(([key, value]) => {
+      const name = identifierOf(key);
+      return name !== null && /^\d+$/.test(value) && !repeatsPath(parsed, name, value);
+    });
     parsed.search = new URLSearchParams(identity).toString();
     parsed.hash = '';
     return parsed.toString();
@@ -148,9 +158,7 @@ export function boundedWarning(text: string): string {
 
 export function courseIdFromUrl(url: string): string | null {
   try {
-    const path = new URL(url).pathname;
-    const match = path.match(/\/d2l\/(?:home|le\/content|le\/lessons|le\/calendar|le)\/(\d+)(?:\/|$)/i);
-    return match?.[1] ?? null;
+    return pathIdentifiers(new URL(url).pathname).get('ou') ?? null;
   } catch {
     return null;
   }
@@ -173,7 +181,7 @@ export function readablePageText(document: Document): { text: string; warnings: 
   // Clone before removing navigation and scripts: the content script must not
   // alter a D2L skin, because skins often share nodes with its own controls.
   const copy = source.cloneNode(true) as Element;
-  for (const element of copy.querySelectorAll('script, style, noscript, nav, header, footer, [aria-hidden="true"]')) element.remove();
+  for (const element of copy.querySelectorAll(`script, style, noscript, nav, header, footer, [aria-hidden="true"], textarea, ${EDITABLE_SELECTOR}`)) element.remove();
   const text = normalizedText(copy).slice(0, 20_000) || boundedVisibleText(document, 20_000);
   if (!text) warnings.push('Readable content was empty or the page is still loading.');
   return { text, warnings };

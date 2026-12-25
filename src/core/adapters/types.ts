@@ -26,8 +26,8 @@ export interface LearningPlatformAdapter {
    * view, session or tracking parameters. Null when it cannot be parsed.
    */
   pageIdentity(url: string): string | null;
-  /** The course and item ids an address states, under one name each. */
-  itemIds(url: string): ReadonlyMap<string, string>;
+  /** The course and item ids an address states in its path or query, under one name each. */
+  itemIds(url: string): ReadonlyMap<string, ReadonlySet<string>>;
   isLegacyTaskId(id: string, courseId: string): boolean;
   detectPage(input: AdapterInput): PageDetection | null;
   extractCourse(input: AdapterInput): Course | null;

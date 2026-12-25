@@ -120,7 +120,10 @@ export const reviewTargetRequestSchema = z
   })
   .strict();
 
-export const MAX_SENT_ENTRIES = 40;
+/** The most answers a question lists. A form with more is not put to the student at all. */
+export const MAX_SENT_ENTRIES = 200;
+/** The most hidden entries named one by one. The rest are counted. */
+export const MAX_SENT_HIDDEN = 20;
 export const MAX_SENT_PREVIEW = 300;
 
 /**
@@ -143,7 +146,9 @@ export const reviewTargetResultSchema = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true),
     target: reviewedTargetSchema,
-    sends: z.array(sentEntrySchema).max(MAX_SENT_ENTRIES).optional(),
+    sends: z.array(sentEntrySchema).max(MAX_SENT_ENTRIES + MAX_SENT_HIDDEN).optional(),
+    /** Hidden entries that `sends` does not name. */
+    sendsMore: z.number().int().positive().optional(),
   }).strict(),
   z.object({ ok: z.literal(false), message: z.string().max(500) }).strict(),
 ]);

@@ -659,14 +659,28 @@ const SENT_NOTE = {
   unreadable: 'An embedded frame Motion cannot read',
 } as const;
 
+/** More answers than fit on screen at once, so the student is told to scroll. */
+const LONG_LIST = 6;
+
+const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
 /** What the control would send, read from the page when the question was asked. */
-function SentList({ sends }: { sends: readonly SentEntry[] }) {
-  if (sends.length === 0) return <p className="mt-2">Motion found nothing that this control would send.</p>;
+function SentList({ sends, more }: { sends: readonly SentEntry[]; more: number }) {
+  const visible = sends.filter(({ kind }) => kind !== 'hidden');
+  const hidden = sends.filter(({ kind }) => kind === 'hidden');
+  const hiddenCount = hidden.length + more;
+  if (visible.length + hiddenCount === 0) return <p className="mt-2">Motion found nothing that this control would send.</p>;
   return (
     <section className="mt-2" aria-label="What it sends">
-      <p>What it sends:</p>
+      <p>
+        What it sends: {counted(visible.length, 'item', 'items')} you can check
+        {hiddenCount > 0 ? ` and ${counted(hiddenCount, 'value', 'values')} the page keeps hidden` : ''}.
+      </p>
+      {visible.length > LONG_LIST ? (
+        <p className="mt-1 font-medium text-attention">This is a long list. Scroll through all of it before you confirm.</p>
+      ) : null}
       <dl className="mt-1 grid max-h-48 gap-1 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink [overflow-wrap:anywhere]" tabIndex={0}>
-        {sends.map((entry, index) => (
+        {[...visible, ...hidden].map((entry, index) => (
           <div key={index}>
             <dt className="text-ink-muted">{entry.name || 'Unnamed field'}</dt>
             <dd className="whitespace-pre-wrap">
@@ -675,6 +689,11 @@ function SentList({ sends }: { sends: readonly SentEntry[] }) {
             </dd>
           </div>
         ))}
+        {more > 0 ? (
+          <div>
+            <dt className="text-ink-muted">And {counted(more, 'more hidden value', 'more hidden values')}</dt>
+          </div>
+        ) : null}
       </dl>
     </section>
   );
@@ -730,7 +749,7 @@ function ApprovalItem({
           <p className="[overflow-wrap:anywhere]">Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
           {approval.reviewed ? (
-            <SentList sends={approval.sends ?? []} />
+            <SentList sends={approval.sends ?? []} more={approval.sendsMore ?? 0} />
           ) : (
             <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
               {safePayload(approval.payload)}

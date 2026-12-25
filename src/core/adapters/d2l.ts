@@ -15,7 +15,6 @@ import { readStatusWording, statusForClaim } from '@/core/status';
 import {
   absoluteUrl,
   allMatches,
-  boundedVisibleText,
   boundedWarning,
   canonicalUrl,
   courseIdFromUrl,
@@ -28,9 +27,9 @@ import {
 } from './dom';
 import { d2lDateMentions } from './d2lDateMentions';
 import { HOST_PATTERNS } from './d2lHosts';
-import { aliasesOf, identifierOf, identifiersIn } from './d2lIdentifiers';
+import { aliasesOf, identifierOf, identifiersIn, repeatsPath } from './d2lIdentifiers';
 import type { AdapterInput, LearningPlatformAdapter, PageDetection } from './types';
-import { evaluateAssessmentContext } from '@/core/policy/assessment';
+import { assessOpenPage } from './frames';
 
 const ROUTES: readonly { pattern: RegExp; pageType: PageType }[] = [
   { pattern: /^\/d2l\/home\/?$/i, pageType: 'dashboard' },
@@ -778,8 +777,8 @@ export function d2lDocumentResources(input: AdapterInput): PageContent['resource
   const detection = d2lAdapter.detectPage(input);
   const pageType = detection?.pageType ?? 'unsupported';
   if (!['content-module', 'content-topic', 'assignment'].includes(pageType)
-    || evaluateAssessmentContext({ pageType, url: input.url, pageTitle: input.document.title,
-      visibleText: boundedVisibleText(input.document) }).restricted) return [];
+    || assessOpenPage({ document: input.document, url: input.url, pageType,
+      classify: (address) => d2lAdapter.classifyUrl(address) }).restricted) return [];
   const resources: PageContent['resources'] = [];
   const seen = new Set<string>();
   for (const element of openShadowMatches(input.document, 'a[href], d2l-link[href], iframe[src], embed[src], object[data]')) {
@@ -876,12 +875,11 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     try {
       const parsed = new URL(url);
       const path = parsed.pathname.replace(/\/+$/, '');
-      const segments = path.split('/');
       // An id the path already states is the same page with or without it.
       const ids = [...parsed.searchParams]
         .flatMap(([key, value]) => {
           const name = identifierOf(key);
-          return name && value.trim() && !segments.includes(value.trim()) ? [`${name}=${value.trim()}`] : [];
+          return name && value.trim() && !repeatsPath(parsed, name, value.trim()) ? [`${name}=${value.trim()}`] : [];
         })
         .sort();
       return `${parsed.origin}${path.toLowerCase()}?${[...new Set(ids)].join('&')}`;
@@ -890,7 +888,7 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     }
   }
 
-  itemIds(url: string): ReadonlyMap<string, string> {
+  itemIds(url: string): ReadonlyMap<string, ReadonlySet<string>> {
     try {
       return identifiersIn(new URL(url));
     } catch {

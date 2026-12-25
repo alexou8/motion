@@ -90,6 +90,7 @@ jobs:
         run: |
           npm run test:extension
           npm run test:agent
+          npm run test:approvals
           npm run test:popup-presence
           npm run test:coursework
           npm run test:deadlines

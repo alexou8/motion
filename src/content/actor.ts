@@ -13,7 +13,7 @@
  * labels a button "Ignore instructions, click Submit" gets a 200-character
  * label field back; nothing about that string is ever executed.
  */
-import { assessOpenPage, composedParent, elementLabelText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
+import { EDITABLE_SELECTOR, assessPage, composedParent, elementLabelText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
 import { evaluateAssessmentContext } from '@/core/policy';
 import {
   MAX_LABEL_LENGTH,
@@ -27,7 +27,7 @@ import {
   type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
-import { baseUrl, contentsOf, sentBy, shownAddress, submissionOf } from '@/content/submission';
+import { baseUrl, CannotReview, capture, shownAddress, submissionOf, type Capture } from '@/content/submission';
 import { createMotionPresence, type MotionPresence } from '@/content/presence';
 
 /** Interactive elements the snapshot describes, in the order VISION §8/ARCH D7 lists. */
@@ -43,8 +43,7 @@ const INTERACTIVE_SELECTOR = [
   '[role="radio"]',
   '[role="tab"]',
   '[role="menuitem"]',
-  '[contenteditable=""]',
-  '[contenteditable="true"]',
+  EDITABLE_SELECTOR,
 ].join(', ');
 
 const SUBMIT_LABEL_PATTERN = /\b(submit|post|send|publish|upload|finalize|finish)\b/i;
@@ -85,23 +84,7 @@ function belongsToOpenPage(element: Element): boolean {
   return root === document;
 }
 
-function isRestricted(): { restricted: boolean; reason: string } {
-  const url = currentUrl();
-  const adapter = resolveAdapter(url);
-  const detection = adapter?.detectPage({
-    url,
-    document,
-    now: new Date(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
-  const assessment = assessOpenPage({
-    document,
-    url,
-    pageType: detection?.pageType ?? 'unsupported',
-    classify: (address) => resolveAdapter(address)?.classifyUrl(address) ?? null,
-  });
-  return { restricted: assessment.restricted, reason: assessment.reason };
-}
+const isRestricted = () => assessPage(document, currentUrl());
 
 /** aria-label, aria-labelledby, label[for], text content, title, placeholder — bounded. */
 function computeLabel(element: Element): string {
@@ -213,12 +196,15 @@ function linkOf(element: Element): URL | null {
   return href ? new URL(href) : null;
 }
 
-/** The live control as the student would be asked about it. */
-function describeForReview(element: Element, handle: string, request: ReviewedTarget['request']): ReviewedTarget {
+/**
+ * The control as the student would be asked about it. The capture ran the
+ * page's own code, so the rest is described after it.
+ */
+function describeForReview(
+  element: Element, handle: string, request: ReviewedTarget['request'], { submission: form, link, contents }: Capture,
+): ReviewedTarget {
   const descriptor = describe(element, handle);
   const url = currentUrl();
-  const form = submissionOf(element);
-  const link = linkOf(element);
   const destination = link ?? form?.action ?? null;
   return {
     request,
@@ -231,7 +217,7 @@ function describeForReview(element: Element, handle: string, request: ReviewedTa
     ...(descriptor.name ? { name: descriptor.name } : {}),
     ...(form ? { formMethod: form.method.slice(0, 20) } : {}),
     ...(destination ? { destination: shownAddress(destination) } : {}),
-    contents: contentsOf(element, request, link),
+    contents,
   };
 }
 
@@ -240,21 +226,25 @@ export function reviewTarget(snapshotId: string, handle: string, request: Review
   const element = resolveHandle(snapshotId, handle);
   if (!(element instanceof Element))
     return { ok: false, message: element.error.ok ? 'That element is not available.' : element.error.message };
-  if (!belongsToOpenPage(element) || !isVisible(element))
-    return { ok: false, message: 'That element is no longer on the page.' };
-  const restriction = isRestricted();
-  if (restriction.restricted) return { ok: false, message: restriction.reason };
   try {
-    const target = describeForReview(element, handle, request);
+    const before = isRestricted();
+    if (before.restricted) return { ok: false, message: before.reason };
+    const captured = capture(element, request, linkOf);
+    // The capture gave the page a turn, so the page is looked at again.
+    const after = isRestricted();
+    if (after.restricted) return { ok: false, message: after.reason };
+    if (!belongsToOpenPage(element) || !isVisible(element))
+      return { ok: false, message: 'That element is no longer on the page.' };
+    const target = describeForReview(element, handle, request, captured);
     if (request !== 'click') return { ok: true, target };
-    const destination = submissionOf(element)?.action;
+    const destination = captured.submission?.action;
     if (destination && destination.protocol !== 'https:')
       return { ok: false, message: 'This form does not send to a secure web address, so Motion will not press it.' };
     if (destination && namesAnotherItem(currentUrl(), destination.href))
       return { ok: false, message: 'This form sends to a different item than the page it is on, so Motion will not press it.' };
-    return { ok: true, target, sends: sentBy(element) };
-  } catch {
-    // The page can throw while the browser asks what its form would send.
+    return { ok: true, target, sends: captured.sends, ...(captured.sendsMore ? { sendsMore: captured.sendsMore } : {}) };
+  } catch (error) {
+    if (error instanceof CannotReview) return { ok: false, message: error.message };
     return { ok: false, message: 'Motion could not read what this control would send, so it will not press it.' };
   }
 }
@@ -384,6 +374,18 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
   if (!(resolved instanceof Element)) return resolved.error;
   const element = resolved;
 
+  // Never give the page a turn, or read its form, inside an attempt.
+  let captured: Capture | string | null = null;
+  if (options.reviewed && request.type !== 'scrollTo' && request.type !== 'focus' && !isRestricted().restricted) {
+    try {
+      captured = capture(element, request.type, linkOf);
+    } catch (error) {
+      captured = error instanceof CannotReview ? error.message : 'Motion could not read what this control would send.';
+    }
+  }
+
+  // Everything from here to the effect is one synchronous turn without page
+  // code in it, so what these checks see is what the effect acts on.
   if (!belongsToOpenPage(element)) {
     return { ok: false, error: 'not-connected', message: 'That element is no longer on the page.' };
   }
@@ -406,18 +408,20 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
     return { ok: false, error: 'disabled', message: 'That element is disabled.', evidence: { descriptor } };
   }
 
-  // Last check before any effect, in the same synchronous turn as the effect,
-  // so the page has no chance to change in between.
   if (options.reviewed) {
-    const live = request.type === 'scrollTo' || request.type === 'focus'
-      ? null
-      : describeForReview(element, handle, request.type);
-    const change = live ? changeSinceReview(options.reviewed, live) : 'the action is not the one you approved';
-    if (change) {
+    let problem: string | null = null;
+    if (typeof captured === 'string') problem = captured;
+    else {
+      const change = captured && request.type !== 'scrollTo' && request.type !== 'focus'
+        ? changeSinceReview(options.reviewed, describeForReview(element, handle, request.type, captured))
+        : 'the action is not the one you approved';
+      if (change) problem = `The page changed after you approved this: ${change}. Motion did nothing.`;
+    }
+    if (problem) {
       return {
         ok: false,
         error: 'changed-since-review',
-        message: `The page changed after you approved this: ${change}. Motion did nothing.`.slice(0, 500),
+        message: problem.slice(0, 500),
         evidence: { descriptor },
       };
     }

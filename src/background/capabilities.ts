@@ -577,7 +577,10 @@ function actorCapability(action: ActorAction, services: CapabilityServices): Ste
         handle: requireString(step.input, 'handle'),
         request,
       });
-      if (result?.ok) return { kind: 'target', target: result.target, ...(result.sends ? { sends: result.sends } : {}) };
+      if (result?.ok) {
+        const { target, sends, sendsMore } = result;
+        return { kind: 'target', target, ...(sends ? { sends } : {}), ...(sendsMore ? { sendsMore } : {}) };
+      }
       return { kind: 'blocked', reason: result?.message ?? 'Motion could not read the control it would ask you about. Reload the page and try again.' };
     },
     async execute(context) {

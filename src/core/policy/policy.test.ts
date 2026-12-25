@@ -313,6 +313,18 @@ describe('approval expiry', () => {
     if (!result.usable) expect(result.reason).toMatch(/expired/i);
   });
 
+  it.each([
+    ['given long ago', -FRESH_APPROVAL_TTL_MS, 'too old'],
+    ['dated in the future', 60_000, 'too old'],
+  ])('does not take a far-off expiry at its word for an answer %s', (_what, offset, reason) => {
+    const record = approval({
+      requestedAt: new Date(NOW.getTime() - 60 * 60_000).toISOString(),
+      decidedAt: new Date(NOW.getTime() + offset).toISOString(),
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    expect(isApprovalUsable(record, NOW)).toEqual({ usable: false, reason: expect.stringContaining(reason) });
+  });
+
   it.each(['pending', 'denied', 'expired'] as const)('rejects a %s approval', (status) => {
     expect(isApprovalUsable(approval({ status }), NOW).usable).toBe(false);
   });

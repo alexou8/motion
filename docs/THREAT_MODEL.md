@@ -124,7 +124,8 @@ does not traverse closed roots or iframe documents.
 Reading dates does look inside same-origin frames, because Brightspace shows
 content topics in one. Each frame is first assessed on its own address, title
 and text, and one that shows an attempt contributes nothing. A page that embeds
-an attempt by address is restricted as a whole. Editable content is never read as
+an attempt is then restricted as a whole, for reading and acting alike: both ask
+`assessPage`. Editable content, and anything inside an editor, is never read as
 course text. — *Mitigated (`src/core/adapters/frames.ts`,
 `src/core/adapters/d2lDateMentions.test.ts`)*
 
@@ -201,8 +202,9 @@ not protection against compromise of the privileged extension context.
 
 A page can also change after the student has read the dialog. The approval
 therefore carries a fingerprint of the control and of what pressing it would
-send. `src/content/submission.ts` is the only definition of that. It runs when
-the student is asked and again in the same turn as the click, and covers:
+send. One reading, `capture` in `src/content/submission.ts`, supplies both the
+fingerprint and the list the student reads. It is taken when the student is
+asked and again in the same turn as the click, and covers:
 
 - the page, its item identifiers, the control and its label;
 - the destination after the document's base address, with its query, and the
@@ -213,16 +215,29 @@ the student is asked and again in the same turn as the click, and covers:
 - every field's state, whether or not it would be sent, including editors in
   same-origin frames and open shadow roots.
 
-A difference voids the approval and asks again. The dialog shows the destination
-and contents read at that moment, never the older plan. Hidden values and
-passwords are named, not copied. A form that sends to a non-HTTPS address, or to
-a different item than its page, is refused. — *Mitigated
-(`src/content/actor.test.ts`, `npm run test:agent`)*
+Building the entries runs the page's own `formdata` handlers, so they are built
+twice and the destination, method, window, encoding and button are read before
+and after. A reading that does not agree with itself is not used, and every other
+check comes after it. A difference voids the approval and asks again.
+
+The dialog shows the destination and contents read at that moment, never the
+older plan. It lists every answer the student can see, however many, warns when
+the list is long, and counts what the page keeps hidden. A form with more than
+200 answers is refused. A value is shown only when a visible control of that
+name holds it and no hidden or password field shares the name.
+
+A form that sends to a non-HTTPS address, or to a different item than its page,
+is refused. "Different item" comes from the adapter's identifiers, in the path as
+well as the query (`src/core/adapters/d2lIdentifiers.ts`). — *Mitigated
+(`src/content/actor.test.ts`, `npm run test:agent`; `npm run test:approvals`
+changes random forms in Chromium and compares what is sent with what was
+approved)*
 
 What remains possible:
 
 - The page's own scripts run during the click. They can change data in `click`,
-  `submit` or `formdata` handlers after the check, or send something else with
+  `submit` or `formdata` handlers after the check, for example by answering
+  differently only on the last of several builds, or send something else with
   `fetch`. A hostile course page could always do this; Motion cannot see it.
 - A file is compared by name, type, size and time, not by its bytes.
 - An editor in a cross-origin frame cannot be read. The dialog says so.
@@ -347,6 +362,11 @@ URLs after a browser restart, `motion_op` marker included, but clears session
 storage — so a restored tab is never adopted, grouped, or later closed as
 Motion's. — *Mitigated (`src/platform/tabs.ts`, unit-tested)*
 
+The first load of an opened tab is Motion's own only when it is the page Motion
+asked for, by course and item. That record is used up once, under a browser lock,
+so two loads reported together cannot both claim it. Anything later belongs to
+the student. — *Mitigated (`src/background/workspaceEvents.test.ts`)*
+
 Residual: a tab whose creation is already in flight when the student closes
 the workspace can outlive the close, ungrouped. And if the worker dies between
 Chrome creating a tab and Motion recording its id, *and* the LMS redirect drops
@@ -451,7 +471,8 @@ unit tests; browser end-to-end coverage is in progress*
 ## T19 — Stale approval replay after resume
 
 Approvals are target-bound, single-use, expire after two minutes, and are
-checked immediately before dispatch. Recovery clears or revalidates pending
+checked immediately before dispatch. The two minutes run from the student's
+answer, so a record that claims a later expiry gains nothing. Recovery clears or revalidates pending
 work rather than treating resume as fresh consent. Parameter binding and atomic
 consumption remain a follow-up where not yet implemented. — *Partially
 mitigated*
@@ -484,7 +505,8 @@ labels, relevant notes, and bounded excerpts from pages read for the session.
 Each source excerpt is capped at 8,000 characters and one whole request,
 instructions and conversation included, at 24,000. The conversation gets at most
 8,000 of those. Callers trim to fit, and the cloud adapters refuse anything
-longer before it is sent (`src/core/ai/budget.ts`). Excluded
+longer before it is sent (`src/core/ai/budget.ts`). They count the finished
+request, including any line the adapter adds. Excluded
 sources are omitted from direct source context; earlier notes/conversation may
 still contain their material. There is no Motion proxy, telemetry, or silent provider
 fallback. — *Mitigated in design*

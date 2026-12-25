@@ -87,6 +87,28 @@ describe('course text with dates', () => {
   });
 
   it.each([
+    ['a line', '<p>Lab 3 due October 14, 2026 <span contenteditable="true">or October 20, 2026</span></p>', 'Lab 3 due October 14, 2026'],
+    ['a line with breaks', '<p>Lab 3 due October 14, 2026<br><span contenteditable>Mine: October 20, 2026</span></p>', 'Lab 3 due October 14, 2026'],
+    ['a plain-text box', '<p>Lab 3 due October 14, 2026 <span contenteditable="plaintext-only">October 20, 2026</span></p>', 'Lab 3 due October 14, 2026'],
+    ['a text field', '<p>Lab 3 due October 14, 2026 <textarea>October 20, 2026</textarea></p>', 'Lab 3 due October 14, 2026'],
+    ['a table row', '<table><tr><th>Item</th><th>Due</th></tr><tr><td>Lab 3 <span contenteditable="TRUE">by October 20, 2026</span></td><td>October 14, 2026</td></tr></table>', 'Lab 3 | Due: October 14, 2026'],
+  ])('leaves the student\u2019s own words out of %s', (_what, html, text) => {
+    expect(mentions(html).map((entry) => entry.text)).toEqual([text]);
+  });
+
+  it('reads nothing from a component or a frame that sits inside an editor', () => {
+    expect(mentions('<div contenteditable="plaintext-only"><x-note></x-note></div>', TOPIC, (document) => {
+      document.querySelector('x-note')!.attachShadow({ mode: 'open' }).innerHTML = '<p>Lab 3 due October 14, 2026</p>';
+    })).toEqual([]);
+    expect(mentions('<div contenteditable="true"><iframe></iframe></div>', TOPIC, (document) => {
+      const inner = new DOMParser().parseFromString('<p>Lab 4 due October 28, 2026</p>', 'text/html');
+      const frame = document.querySelector('iframe')!;
+      Object.defineProperty(inner, 'defaultView', { value: { frameElement: frame, getComputedStyle: window.getComputedStyle.bind(window) } });
+      Object.defineProperty(frame, 'contentDocument', { value: inner });
+    })).toEqual([]);
+  });
+
+  it.each([
     ['a discussion, where other students write', `${ORIGIN}/d2l/le/363/discussions/topics/8/View`],
     ['a quiz attempt', `${ORIGIN}/d2l/lms/quizzing/user/attempt/201?ou=363`],
     ['the grades page', `${ORIGIN}/d2l/lms/grades/my_grades/main.d2l?ou=363`],

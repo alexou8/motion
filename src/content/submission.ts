@@ -1,17 +1,22 @@
 /**
  * What pressing a control would send, and where.
  *
- * There is one definition of both. It is read when the student is asked and
- * again in the same turn as the click, so an approval and the act it allows
- * cannot disagree about it. The browser builds the entries (`FormData` with the
- * submitter), so disabled fields, fieldsets, form owners and the button's own
- * value follow the browser's rules rather than a copy of them.
+ * There is one reading of both, `capture`. It is taken when the student is
+ * asked and again in the same turn as the click, and the fingerprint and the
+ * list the student reads both come from it, so they cannot disagree. The browser
+ * builds the entries (`FormData` with the submitter), so disabled fields,
+ * fieldsets, form owners and the button's own value follow the browser's rules
+ * rather than a copy of them.
+ *
+ * Building the entries runs the page's own `formdata` handlers, which can point
+ * the form somewhere else. So where it sends is read on both sides of that, and
+ * a reading that does not agree with itself is not used.
  *
  * Reads only. Form properties are taken from their prototypes, because a field
  * named "action" replaces `form.action` on the element itself.
  */
-import { elementLabelText, openShadowMatches } from '@/core/adapters';
-import { MAX_SENT_ENTRIES, MAX_SENT_PREVIEW, type SentEntry } from '@/core/actor/contracts';
+import { EDITABLE_SELECTOR, elementLabelText, isEditable, openShadowMatches } from '@/core/adapters';
+import { MAX_SENT_ENTRIES, MAX_SENT_HIDDEN, MAX_SENT_PREVIEW, type SentEntry } from '@/core/actor/contracts';
 import { contentDigest } from '@/core/policy';
 
 type ReviewedRequest = 'click' | 'fill' | 'select' | 'toggle';
@@ -22,8 +27,8 @@ type ReviewedRequest = 'click' | 'fill' | 'select' | 'toggle';
  */
 const PAGE_KEY = crypto.randomUUID();
 
-const FIELD_SELECTOR = 'input, textarea, select, iframe, [contenteditable=""], [contenteditable="true"]';
-const EDITOR_SELECTOR = 'iframe, [contenteditable=""], [contenteditable="true"]';
+const EDITOR_SELECTOR = `iframe, ${EDITABLE_SELECTOR}`;
+const FIELD_SELECTOR = `input, textarea, select, ${EDITOR_SELECTOR}`;
 const SECRET_PARAM = /token|csrf|xsrf|hash|sig|session|auth|secret|key|pass/i;
 
 const baseUriOf = Object.getOwnPropertyDescriptor(Node.prototype, 'baseURI')!.get!;
@@ -99,9 +104,7 @@ const fileText = (file: File): string => `${file.name}:${file.type}:${file.size}
 function editorBody(frame: HTMLIFrameElement): HTMLElement | null {
   try {
     const inner = frame.contentDocument;
-    return inner?.body && (inner.designMode === 'on' || inner.body.isContentEditable || inner.body.getAttribute('contenteditable') === 'true')
-      ? inner.body
-      : null;
+    return inner?.body && isEditable(inner) ? inner.body : null;
   } catch {
     return null;
   }
@@ -126,18 +129,70 @@ function fieldsAround(form: HTMLFormElement | null): Set<Element> {
     .filter((field) => attribute(field, 'type')?.toLowerCase() !== 'hidden'));
 }
 
-/** A digest of everything the action would send, or of the value it would replace. */
-export function contentsOf(element: Element, request: ReviewedRequest, link: URL | null): string {
-  const digest = (value: unknown) => contentDigest(`${PAGE_KEY}${JSON.stringify(value)}`);
-  if (request !== 'click') return digest(fieldState(element));
+/** Why a control cannot be put to the student. The message is theirs to read. */
+export class CannotReview extends Error {}
+
+/** The one reading of a control that both the question and the act rely on. */
+export interface Capture {
+  submission: Submission | null;
+  link: URL | null;
+  /** A digest of everything the action would send, or of the value it would replace. */
+  contents: string;
+  /** Every entry the student can see on the page, and some of those they cannot. */
+  sends: SentEntry[];
+  /** Hidden entries left out of `sends`. */
+  sendsMore: number;
+}
+
+/** Where a control sends, in a form two readings can be compared by. */
+function settingsOf(element: Element, linkOf: (element: Element) => URL | null) {
   const submission = submissionOf(element);
-  return digest([
+  const link = linkOf(element);
+  const stated = JSON.stringify([
     link?.href ?? null,
     submission && [submission.action?.href ?? null, submission.method, submission.target, submission.encoding],
-    submission && entriesOf(submission).map(([name, value]) => [name, value instanceof File ? fileText(value) : value]),
-    Array.from(fieldsAround(submission?.form ?? null), (field) =>
-      [attribute(field, 'name') ?? field.id, field.matches(':disabled'), fieldState(field)]),
+    element.tagName, attribute(element, 'type'), attribute(element, 'name'), attribute(element, 'value'),
+    element.isConnected, element.matches(':disabled'),
   ]);
+  return { submission, link, stated };
+}
+
+const digest = (value: unknown): string => contentDigest(`${PAGE_KEY}${JSON.stringify(value)}`);
+
+/** Reads what an action would send or replace. Throws `CannotReview` when no single answer exists. */
+export function capture(element: Element, request: ReviewedRequest, linkOf: (element: Element) => URL | null): Capture {
+  const before = settingsOf(element, linkOf);
+  if (request !== 'click') return { ...before, contents: digest(fieldState(element)), sends: [], sendsMore: 0 };
+  const sent = (list: [string, FormDataEntryValue][]) => list.map(([name, value]) => [name, value instanceof File ? fileText(value) : value]);
+  let entries: [string, FormDataEntryValue][] = [];
+  let steady = true;
+  try {
+    if (before.submission) {
+      entries = entriesOf(before.submission);
+      // The browser builds them once more when it sends. A page that answers
+      // differently each time has no answer to approve.
+      steady = JSON.stringify(sent(entries)) === JSON.stringify(sent(entriesOf(before.submission)));
+    }
+  } catch {
+    throw new CannotReview('Motion could not read what this control would send, so it will not press it.');
+  }
+  // Page code has just run. Everything below is read after it, in one go.
+  const after = settingsOf(element, linkOf);
+  if (!steady || after.stated !== before.stated || after.submission?.form !== before.submission?.form
+    || after.submission?.submitter !== before.submission?.submitter)
+    throw new CannotReview('This control changed while Motion was reading what it would send, so Motion will not press it.');
+  const { submission, link } = after;
+  return {
+    submission,
+    link,
+    contents: digest([
+      after.stated,
+      sent(entries),
+      Array.from(fieldsAround(submission?.form ?? null), (field) =>
+        [attribute(field, 'name') ?? field.id, field.matches(':disabled'), fieldState(field)]),
+    ]),
+    ...listed([...(submission ? shownEntries(submission, entries) : []), ...editorsIn(submission?.form ?? null)]),
+  };
 }
 
 function preview(name: string, kind: SentEntry['kind'], text = ''): SentEntry {
@@ -150,38 +205,74 @@ function preview(name: string, kind: SentEntry['kind'], text = ''): SentEntry {
   };
 }
 
-/**
- * What a click would send, for the student to read. Hidden values and passwords
- * are named but never copied off the page: they can hold session tokens.
- */
-export function sentBy(element: Element): SentEntry[] {
-  const submission = submissionOf(element);
-  const sent: SentEntry[] = [];
-  if (submission) {
-    const controls = Array.from(controlsOf.call(submission.form) as HTMLFormControlsCollection);
-    for (const [name, value] of entriesOf(submission)) {
-      const named = controls.filter((control) => attribute(control, 'name') === name);
-      const readable = named.length > 0 && named.every((control) =>
-        !(control instanceof HTMLInputElement && ['hidden', 'password'].includes(control.type)));
-      if (value instanceof File) {
-        if (value.name || value.size) sent.push(preview(name, 'file', value.name));
-      } else if (submission.submitter && attribute(submission.submitter, 'name') === name) sent.push(preview(name, 'button', value));
-      else sent.push(readable ? preview(name, 'text', value) : preview(name, 'hidden'));
-    }
+/** Nothing the student can see may be left out; what the page hides may only be counted. */
+function listed(entries: SentEntry[]): Pick<Capture, 'sends' | 'sendsMore'> {
+  const hidden = entries.filter(({ kind }) => kind === 'hidden');
+  if (entries.length - hidden.length > MAX_SENT_ENTRIES)
+    throw new CannotReview('This form sends more answers than Motion can show you, so Motion will not press it. Check it and press it yourself.');
+  const named = new Set(hidden.slice(0, MAX_SENT_HIDDEN));
+  return {
+    sends: entries.filter((entry) => entry.kind !== 'hidden' || named.has(entry)),
+    sendsMore: hidden.length - named.size,
+  };
+}
+
+const lines = (text: string): string => text.replace(/\r\n?/g, '\n');
+
+/** What the student can see a control holding, or null when that must not be shown. */
+function visibleValues(control: Element): string[] | null {
+  if (control instanceof HTMLInputElement) {
+    const secret = ['hidden', 'password'].includes(control.type)
+      || /password|one-time-code/i.test(attribute(control, 'autocomplete') ?? '');
+    return secret ? null : [control.value];
   }
-  const around = submission?.form ?? document;
-  for (const editor of openShadowMatches(around, EDITOR_SELECTOR)) {
+  if (control instanceof HTMLTextAreaElement || control instanceof HTMLButtonElement) return [control.value];
+  if (control instanceof HTMLSelectElement) return Array.from(control.selectedOptions, (option) => option.value);
+  // A component is as readable as the fields inside it. A closed one cannot be asked.
+  const inside = control.shadowRoot ? Array.from(openShadowMatches(control.shadowRoot, 'input, textarea, select'), visibleValues) : [null];
+  return inside.some((values) => values === null) ? null : inside.flatMap((values) => values ?? []);
+}
+
+/**
+ * The entries, for the student to read. Hidden values and passwords are named
+ * but never copied off the page: they can hold session tokens. A name says
+ * nothing about where a value came from, so a value is shown only when a control
+ * of that name visibly holds it and no hidden field shares the name.
+ */
+function shownEntries({ form, submitter }: Submission, entries: [string, FormDataEntryValue][]): SentEntry[] {
+  const controls = new Set([...Array.from(controlsOf.call(form) as HTMLFormControlsCollection), ...(submitter ? [submitter] : [])]
+    .filter((control) => !control.matches('fieldset, output, object')));
+  const sent: SentEntry[] = [];
+  for (const [name, value] of entries) {
+    if (value instanceof File) {
+      if (value.name || value.size) sent.push(preview(name, 'file', value.name));
+      continue;
+    }
+    const named = [...controls].filter((control) => attribute(control, 'name') === name);
+    const visible = named.map(visibleValues);
+    const readable = visible.every((values) => values !== null)
+      && visible.some((values) => values?.some((shown) => lines(shown) === lines(value)));
+    if (!readable) sent.push(preview(name, 'hidden'));
+    else sent.push(preview(name, named.length === 1 && named[0] === submitter ? 'button' : 'text', value));
+  }
+  return sent;
+}
+
+/** Text in editors, which a page sends with its own code rather than as a field. */
+function editorsIn(form: HTMLFormElement | null): SentEntry[] {
+  const found: SentEntry[] = [];
+  for (const editor of openShadowMatches(form ?? document, EDITOR_SELECTOR)) {
     const name = attribute(editor, 'aria-label') ?? attribute(editor, 'title') ?? attribute(editor, 'name') ?? '';
     if (!(editor instanceof HTMLIFrameElement)) {
       const text = elementLabelText(editor, 20_000);
-      if (text) sent.push(preview(name, 'editor', text));
+      if (text) found.push(preview(name, 'editor', text));
       continue;
     }
     const body = editorBody(editor);
-    if (body?.textContent?.trim()) sent.push(preview(name, 'editor', body.textContent));
-    else if (submission && !frameIsReadable(editor)) sent.push(preview(name, 'unreadable'));
+    if (body?.textContent?.trim()) found.push(preview(name, 'editor', body.textContent));
+    else if (form && !frameIsReadable(editor)) found.push(preview(name, 'unreadable'));
   }
-  return sent.slice(0, MAX_SENT_ENTRIES);
+  return found;
 }
 
 function frameIsReadable(frame: HTMLIFrameElement): boolean {

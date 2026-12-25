@@ -1,6 +1,6 @@
 import type { PageType } from '../domain';
 import { evaluateAssessmentContext, type AssessmentAssessment } from '../policy/assessment';
-import { boundedVisibleText, openShadowMatches } from './dom';
+import { EDITABLE_SELECTOR, boundedVisibleText, composedClosest, openShadowMatches } from './dom';
 
 /**
  * Documents a page shows inside itself.
@@ -35,16 +35,21 @@ function addressOf(frame: Element, inner: Document | null, base: string): string
 }
 
 export function isEditable(document: Document): boolean {
-  const body = document.body;
-  return document.designMode === 'on' || body?.isContentEditable === true || ['', 'true'].includes(body?.getAttribute('contenteditable') ?? 'false');
+  const body = document.body as HTMLElement | null;
+  return document.designMode === 'on' || body?.isContentEditable === true || body?.closest(EDITABLE_SELECTOR) != null;
+}
+
+/** Whether a document is an editor, or is shown somewhere inside one. */
+export function isInsideEditor(document: Document): boolean {
+  const frame = document.defaultView?.frameElement ?? null;
+  return isEditable(document)
+    || (frame !== null && (composedClosest(frame, EDITABLE_SELECTOR) !== null || isInsideEditor(frame.ownerDocument)));
 }
 
 interface Framed {
   document: Document | null;
-  /** The frame's address alone says it is an attempt. */
-  attempt: AssessmentAssessment;
-  /** It must not be read, judged by its address, title and text. */
-  restricted: boolean;
+  /** Judged by its address, title and text. */
+  assessment: AssessmentAssessment;
 }
 
 function framesOf(document: Document, classify: Classify, depth = 0): Framed[] {
@@ -55,28 +60,32 @@ function framesOf(document: Document, classify: Classify, depth = 0): Framed[] {
     const inner = documentIn(frame);
     const url = addressOf(frame, inner, document.URL);
     const pageType = classify(url) ?? 'unsupported';
-    const attempt = evaluateAssessmentContext({ pageType, url });
-    const restricted = attempt.restricted || (inner !== null
-      && evaluateAssessmentContext({ pageType, url, pageTitle: inner.title, visibleText: boundedVisibleText(inner) }).restricted);
-    found.push({ document: inner, attempt, restricted });
+    const assessment = evaluateAssessmentContext({
+      pageType,
+      url,
+      ...(inner ? { pageTitle: inner.title, visibleText: boundedVisibleText(inner) } : {}),
+    });
+    found.push({ document: inner, assessment });
     // Nothing inside a frame that must not be read is looked at either.
-    if (inner && !restricted) found.push(...framesOf(inner, classify, depth + 1));
+    if (inner && !assessment.restricted) found.push(...framesOf(inner, classify, depth + 1));
   }
   return found.slice(0, MAX_FRAMES);
 }
 
 /** Same-origin documents shown in this page that may be read. */
 export function readableFrames(document: Document, classify: Classify): Document[] {
-  return framesOf(document, classify).flatMap((frame) => (frame.document?.body && !frame.restricted ? [frame.document] : []));
+  return framesOf(document, classify).flatMap((frame) => (frame.document?.body && !frame.assessment.restricted ? [frame.document] : []));
 }
 
 /**
- * The assessment boundary for a page as the student sees it, frames included.
- * A page that embeds an attempt is restricted as a whole.
+ * The assessment boundary for a page as the student sees it: its address, title
+ * and text, and those of every frame it shows. Reading and acting both ask
+ * here, so neither can go where the other would not. A page that embeds an
+ * attempt is restricted as a whole.
  */
 export function assessOpenPage(input: { document: Document; url: string; pageType: PageType; classify: Classify }): AssessmentAssessment {
   const { document, url, pageType, classify } = input;
   const own = evaluateAssessmentContext({ pageType, url, pageTitle: document.title, visibleText: boundedVisibleText(document) });
   if (own.restricted) return own;
-  return framesOf(document, classify).find((frame) => frame.attempt.restricted)?.attempt ?? own;
+  return framesOf(document, classify).find((frame) => frame.assessment.restricted)?.assessment ?? own;
 }

@@ -74,7 +74,7 @@ export interface StepCapability {
    * An approval without a reading is not usable for such a step.
    */
   review?(step: { workflow: Workflow; step: WorkflowStep }): Promise<
-    { kind: 'target'; target: ReviewedTarget; sends?: SentEntry[] } | { kind: 'blocked'; reason: string }
+    { kind: 'target'; target: ReviewedTarget; sends?: SentEntry[]; sendsMore?: number } | { kind: 'blocked'; reason: string }
   >;
   /**
    * Required for capabilities with effects outside IndexedDB. Called after a
@@ -586,7 +586,8 @@ export class WorkflowEngine {
       reversible: step.input['reversible'] !== false,
       payload: step.input,
       targetDigest: digest,
-      ...(review ? { reviewed: review.target, ...(review.sends ? { sends: review.sends } : {}) } : {}),
+      ...(review ? { reviewed: review.target, ...(review.sends ? { sends: review.sends } : {}),
+        ...(review.sendsMore ? { sendsMore: review.sendsMore } : {}) } : {}),
       ...(step.error ? { askedAgainBecause: step.error.slice(0, 500) } : {}),
       stepAttempt: attempt,
       status: 'pending',
