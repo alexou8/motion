@@ -21,6 +21,11 @@ export interface LearningPlatformAdapter {
   matchesHost(url: string): boolean;
   classifyUrl(url: string): PageType | null;
   courseIdForUrl(url: string): string | null;
+  /**
+   * What makes two URLs the same page: the course and item they name, without
+   * view, session or tracking parameters. Null when it cannot be parsed.
+   */
+  pageIdentity(url: string): string | null;
   isLegacyTaskId(id: string, courseId: string): boolean;
   detectPage(input: AdapterInput): PageDetection | null;
   extractCourse(input: AdapterInput): Course | null;

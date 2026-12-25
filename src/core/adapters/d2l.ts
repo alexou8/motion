@@ -880,6 +880,24 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     return { pageType: 'unsupported', confidence: 'low', warnings: [boundedWarning(`Unsupported D2L route: ${pathname}`)] };
   }
 
+  pageIdentity(url: string): string | null {
+    try {
+      const parsed = new URL(url);
+      const path = parsed.pathname.replace(/\/+$/, '');
+      const segments = path.split('/');
+      // An id the path already states is the same page with or without it.
+      const ids = [...parsed.searchParams]
+        .flatMap(([key, value]) => {
+          const name = TASK_ID_QUERY_ALIASES.get(key.toLowerCase());
+          return name && value.trim() && !segments.includes(value.trim()) ? [`${name}=${value.trim()}`] : [];
+        })
+        .sort();
+      return `${parsed.origin}${path.toLowerCase()}?${[...new Set(ids)].join('&')}`;
+    } catch {
+      return null;
+    }
+  }
+
   extractCourse(input: AdapterInput): Course | null {
     // A sign-in stub carries the course URL but none of the course.
     if (this.detectPage(input)?.pageType === 'signed-out') return null;

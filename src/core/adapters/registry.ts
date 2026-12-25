@@ -19,6 +19,13 @@ export function resolveAdapter(url: string): LearningPlatformAdapter | null {
   return adapters.find((adapter) => adapter.matchesHost(url)) ?? null;
 }
 
+/** Whether both URLs name the same course page. Unsupported pages never match. */
+export function samePage(a: string, b: string): boolean {
+  const adapter = resolveAdapter(a);
+  const identity = adapter?.pageIdentity(a) ?? null;
+  return identity !== null && adapter === resolveAdapter(b) && adapter?.pageIdentity(b) === identity;
+}
+
 export function adapterById(id: string): LearningPlatformAdapter | null {
   return adapters.find((adapter) => adapter.id === id) ?? null;
 }

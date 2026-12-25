@@ -9,11 +9,12 @@ import {
   courseSchema,
   courseTaskSchema,
   noteSchema,
+  type Note,
   type PageContent,
 } from '@/core/domain';
 import { deriveLinksFromPage } from '@/core/graph';
 import { evaluateAssessmentContext, tierOf, type ActionType } from '@/core/policy';
-import { supportedHosts } from '@/core/adapters';
+import { samePage, supportedHosts } from '@/core/adapters';
 import type { AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { courseLinkRepository, sessionRepository, updateSession as updateStoredSession } from '@/core/storage/repositories';
@@ -191,9 +192,8 @@ async function studentTabShowing(
 ): Promise<number | null> {
   const tabId = context.workflow.params['currentTabId'];
   if (!Number.isInteger(tabId) || (tabId as number) < 0) return null;
-  const page = workspacePageUrl(url);
   const tab = await tabs.get(tabId as number);
-  return page !== null && tab !== null && workspacePageUrl(tab.url) === page ? (tabId as number) : null;
+  return tab !== null && samePage(tab.url, url) ? (tabId as number) : null;
 }
 
 /** The page whose student tab started this workflow; it is never reopened. */
@@ -221,6 +221,63 @@ async function isRestricted(tabId: number, content?: PageContent): Promise<boole
         visibleText: content.text.slice(0, 4_000),
       }).restricted
     : false;
+}
+
+type BoundPage =
+  | { kind: 'page'; tabId: number; content: PageContent }
+  | { kind: 'restricted' }
+  | { kind: 'blocked'; reason: string };
+
+/**
+ * The page a step reads, verified at the moment of reading.
+ *
+ * A plan names a page; by the time a step runs, its tab may show another one.
+ * So the tab is only a way to reach the page: whatever it returns must still
+ * be the page the plan named, or nothing from it is used.
+ */
+async function bindPage(
+  context: StepContext,
+  services: CapabilityServices,
+  marker: 'read' | 'checklist',
+): Promise<BoundPage> {
+  const { input } = context.step;
+  const url = typeof input['url'] === 'string' && input['url'].trim() !== '' ? input['url'] : null;
+  const { value: session } = await sessionFor(context);
+  let tabId: number;
+
+  if (typeof input['tabId'] === 'number') {
+    tabId = requireTabId(input);
+    if (!workspaceHas(session, tabId))
+      return { kind: 'blocked', reason: 'That tab is outside this Motion workspace.' };
+  } else {
+    if (!url)
+      return { kind: 'blocked', reason: 'Motion does not know which page to use. Open the assignment page in this workspace, then try again.' };
+    if (!sessionDestinationAllowed(url, input))
+      return { kind: 'blocked', reason: 'Motion will only read a known safe LMS destination.' };
+    const sessionKey = await services.tabs.sessionKey();
+    const workspace = workspaceForBrowserSession(session.workspace, sessionKey);
+    const inWorkspace = [...workspace.ownedTabIds, ...workspace.adoptedTabIds]
+      .filter((id) => !workspace.releasedTabIds.includes(id));
+    const live = await Promise.all(inWorkspace.map(async (id) => ({ id, tab: await services.tabs.get(id) })));
+    const open = live.find(({ tab }) => tab !== null && samePage(tab.url, url))?.id
+      ?? (await studentTabShowing(context, url, services.tabs));
+    if (open !== null) tabId = open;
+    else {
+      tabId = (await services.tabs.open(url, `${context.intentKey}:${marker}`)).tabId;
+      const groupId = await groupIntoWorkspace(services, session, sessionKey, [tabId]);
+      await updateSession(context, (current) =>
+        withOwnedTabs(current, sessionKey, groupId, [tabId], services.now().toISOString()));
+    }
+  }
+
+  if (await isRestricted(tabId)) return { kind: 'restricted' };
+  const content = await services.askContent(tabId);
+  if (!content)
+    return { kind: 'blocked', reason: 'Motion could not verify that the current page is outside a restricted assessment.' };
+  if (await isRestricted(tabId, content)) return { kind: 'restricted' };
+  if (url && !samePage(content.url, url))
+    return { kind: 'blocked', reason: 'That tab is now showing a different page, so Motion did not use it. Reopen the page and try again.' };
+  return { kind: 'page', tabId, content };
 }
 
 function sourceKind(content: PageContent): AgentSession['context']['sources'][number]['kind'] {
@@ -362,44 +419,16 @@ function readPageCapability(services: CapabilityServices): StepCapability {
             }
           : { kind: 'blocked', reason: 'That page is not a secure URL.' };
       }
-      const { value: initialSession } = await sessionFor(context);
-      let tabId: number;
-      if (typeof context.step.input['tabId'] === 'number') {
-        tabId = requireTabId(context.step.input);
-      } else {
-        const url = requireString(context.step.input, 'url');
-        if (!sessionDestinationAllowed(url, context.step.input))
-          return { kind: 'blocked', reason: 'Motion will only read a known safe LMS destination.' };
-        const sessionKey = await services.tabs.sessionKey();
-        const workspace = workspaceForBrowserSession(initialSession.workspace, sessionKey);
-        const owned = workspace.ownedTabIds.filter((id) => !workspace.releasedTabIds.includes(id));
-        const existing = await Promise.all(owned.map(async (id) => ({ id, tab: await services.tabs.get(id) })));
-        tabId = existing.find(({ tab }) => tab?.url === url)?.id
-          ?? (await studentTabShowing(context, url, services.tabs))
-          ?? -1;
-        if (tabId < 0) {
-          const opened = await services.tabs.open(url, `${context.intentKey}:read`);
-          const openedId = opened.tabId;
-          tabId = openedId;
-          const groupId = await groupIntoWorkspace(services, initialSession, sessionKey, [openedId]);
-          await updateSession(context, (current) =>
-            withOwnedTabs(current, sessionKey, groupId, [openedId], services.now().toISOString()));
-        }
-      }
-      const liveContent = await services.askContent(tabId);
-      if (!liveContent)
-        return { kind: 'blocked', reason: 'Motion could not verify that the current page is outside a restricted assessment.' };
-      if (await isRestricted(tabId, liveContent))
+      const page = await bindPage(context, services, 'read');
+      if (page.kind === 'restricted')
         return {
           kind: 'skipped',
           reason: 'Motion did not store anything from this restricted assessment page.',
         };
-      const content = liveContent;
-      if (await isRestricted(tabId, content))
-        return {
-          kind: 'skipped',
-          reason: 'Motion did not store anything from this restricted assessment page.',
-        };
+      if (page.kind === 'blocked') return page;
+      if (!(await context.stillCurrent()))
+        return { kind: 'skipped', reason: 'Stopped before saving the page.' };
+      const { content } = page;
       const { value: session } = await sessionFor(context);
       const db = await openDatabase();
       const course = session.courseId
@@ -575,6 +604,31 @@ function actorCapability(action: ActorAction, services: CapabilityServices): Ste
   };
 }
 
+const isSessionNote = (session: AgentSession, note: Note): boolean =>
+  note.courseId === session.courseId
+  && !(session.taskId && note.taskId && note.taskId !== session.taskId);
+
+/** The one draft a review is about, or why there is not exactly one. */
+function draftToReview(session: AgentSession, notes: readonly Note[], input: Input): Note | string {
+  if (typeof input['noteId'] === 'string') {
+    const selected = notes.find((note) => note.id === input['noteId']);
+    return selected && isSessionNote(session, selected)
+      ? selected
+      : 'That note is no longer part of this work. Choose the draft to review again.';
+  }
+  const kindOf = (note: Note) => session.artifacts.find((artifact) => artifact.refId === note.id)?.kind;
+  const written = notes.filter((note) =>
+    isSessionNote(session, note)
+    && kindOf(note) !== 'summary'
+    && note.blocks.some((block) => block.origin !== 'captured' && block.text.trim() !== ''));
+  const drafts = written.filter((note) => kindOf(note) === 'draft');
+  const candidates = drafts.length > 0 ? drafts : written;
+  if (candidates.length === 1) return candidates[0]!;
+  return candidates.length === 0
+    ? 'There is no draft to review yet. Save your draft as a note first.'
+    : 'More than one note could be the draft. Say which one to review.';
+}
+
 function providerCapability(
   action: Extract<ActionType, 'generate-draft' | 'summarize' | 'analyze-rubric'>,
   services: CapabilityServices,
@@ -591,7 +645,11 @@ function providerCapability(
       if (request.trim() === '') throw new Error('This AI step needs a specific request.');
       const { value: session } = await sessionFor(context);
       const db = await openDatabase();
-      const notes = (await new Repository(db, STORE.notes, noteSchema).all()).records;
+      const allNotes = (await new Repository(db, STORE.notes, noteSchema).all()).records;
+      const reviewing = action === 'analyze-rubric' ? draftToReview(session, allNotes, context.step.input) : null;
+      if (typeof reviewing === 'string') return { kind: 'blocked', reason: reviewing };
+      // A review sees the one draft it is about, never the notes around it.
+      const notes = reviewing ? [reviewing] : allNotes;
       const buildPrompt = (currentSession: AgentSession) => buildLayeredPrompt({
         systemPolicy: 'You are Motion. Help the student understand and prepare coursework. Do not claim to have completed work the student has not reviewed.',
         userGoal: request,
@@ -688,34 +746,11 @@ function checklistCapability(services: CapabilityServices): StepCapability {
   return {
     action: 'create-checklist',
     async execute(context) {
-      let tabId: number;
-      if (typeof context.step.input['tabId'] === 'number') {
-        tabId = requireTabId(context.step.input);
-      } else {
-        const url = requireString(context.step.input, 'url');
-        if (!sessionDestinationAllowed(url, context.step.input))
-          return { kind: 'blocked', reason: 'Motion will only read a known safe LMS destination.' };
-        const { value: initialSession } = await sessionFor(context);
-        const sessionKey = await services.tabs.sessionKey();
-        const workspace = workspaceForBrowserSession(initialSession.workspace, sessionKey);
-        const existing = await Promise.all(workspace.ownedTabIds
-          .filter((id) => !workspace.releasedTabIds.includes(id))
-          .map(async (id) => ({ id, tab: await services.tabs.get(id) })));
-        tabId = existing.find(({ tab }) => tab?.url === url)?.id ?? -1;
-        if (tabId < 0) {
-          const opened = await services.tabs.open(url, `${context.intentKey}:checklist`);
-          const openedId = opened.tabId;
-          tabId = openedId;
-          const groupId = await groupIntoWorkspace(services, initialSession, sessionKey, [openedId]);
-          await updateSession(context, (current) =>
-            withOwnedTabs(current, sessionKey, groupId, [openedId], services.now().toISOString()));
-        }
-      }
-      if (await isRestricted(tabId))
+      const page = await bindPage(context, services, 'checklist');
+      if (page.kind === 'restricted')
         return { kind: 'skipped', reason: 'Motion did not read a restricted assessment.' };
-      const content = await services.askContent(tabId);
-      if (!content || (await isRestricted(tabId, content)))
-        return { kind: 'blocked', reason: 'Motion could not read assignment instructions.' };
+      if (page.kind === 'blocked') return page;
+      const { content } = page;
       const requirements = deriveRequirements(content.instructionBlocks);
       if (requirements.length === 0)
         return {
@@ -723,6 +758,8 @@ function checklistCapability(services: CapabilityServices): StepCapability {
           reason: 'Motion could not find stated requirements on this page.',
         };
       const { value: session } = await sessionFor(context);
+      if (!(await context.stillCurrent()))
+        return { kind: 'skipped', reason: 'Stopped before saving the checklist.' };
       const now = services.now().toISOString();
       const id = crypto.randomUUID();
       const db = await openDatabase();

@@ -255,7 +255,13 @@ async function refsFor(session: AgentSession, tabs: TabsCapability): Promise<{
   }
 }
 
-function hydrateStep(step: StepPlan, refs: RefTables): StepPlan {
+/**
+ * Fills in what the model does not know: snapshot ids, and which page a step
+ * reads when nothing named one. A page the guard already resolved is left as
+ * it is; the capability finds the tab showing that page and checks it again
+ * when it reads. Returns a reason when the page would have to be guessed.
+ */
+function hydrateStep(step: StepPlan, refs: RefTables): StepPlan | string {
   const input = { ...step.input };
   const tabId = input['tabId'];
   if (typeof tabId === 'number') {
@@ -269,9 +275,13 @@ function hydrateStep(step: StepPlan, refs: RefTables): StepPlan {
         : 'This will post this discussion response.';
     }
   }
-  if ((step.action === 'read-page' || step.action === 'create-checklist') && input['tabId'] === undefined) {
-    const first = refs.tabByRef.values().next().value as WorkspaceTab | undefined;
-    if (first) input['tabId'] = first.tabId;
+  if ((step.action === 'read-page' || step.action === 'create-checklist') && input['tabId'] === undefined && input['url'] === undefined) {
+    const open = [...refs.tabByRef.values()];
+    if (open.length > 1) return 'more than one page is open here, and nothing says which one to use';
+    if (open[0]) {
+      input['tabId'] = open[0].tabId;
+      input['url'] = open[0].url;
+    }
   }
   return { ...step, input };
 }
@@ -304,7 +314,9 @@ async function guardPlan(
     } else if (result.decision.decision === 'forbid') {
       rejected.push(`${item.title}: ${result.decision.reason}`);
     } else {
-      steps.push({ ...hydrateStep(result.step, refs), title: item.title });
+      const hydrated = hydrateStep(result.step, refs);
+      if (typeof hydrated === 'string') rejected.push(`${item.title}: ${hydrated}`);
+      else steps.push({ ...hydrated, title: item.title });
     }
   }
   return { steps, rejected };
