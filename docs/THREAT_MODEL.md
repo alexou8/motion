@@ -125,8 +125,13 @@ Reading dates does look inside same-origin frames, because Brightspace shows
 content topics in one. Each frame is first assessed on its own address, title
 and text, and one that shows an attempt contributes nothing. A page that embeds
 an attempt is then restricted as a whole, for reading and acting alike: both ask
-`assessPage`. Editable content, and anything inside an editor, is never read as
-course text. — *Mitigated (`src/core/adapters/frames.ts`,
+`assessPage`. A frame whose content came with the page (`srcdoc`, `about:blank`)
+has no route of its own, so its text always counts, even on a listing page. Up to
+200 frames, 8 levels deep, are checked each time; a page with more is restricted,
+because an attempt could be in the rest. Editable content, and anything inside an
+editor, is never read as course text, so a draft on the page is not in what an
+answer about that page sends to a model. — *Mitigated
+(`src/core/adapters/frames.test.ts`, `src/core/adapters/dom.test.ts`,
 `src/core/adapters/d2lDateMentions.test.ts`)*
 
 Labels resolve in the

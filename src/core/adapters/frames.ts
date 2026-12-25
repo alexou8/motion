@@ -1,5 +1,5 @@
 import type { PageType } from '../domain';
-import { evaluateAssessmentContext, type AssessmentAssessment } from '../policy/assessment';
+import { UNCHECKED_CONTENT, evaluateAssessmentContext, type AssessmentAssessment } from '../policy/assessment';
 import { EDITABLE_SELECTOR, boundedVisibleText, composedClosest, openShadowMatches } from './dom';
 
 /**
@@ -10,8 +10,13 @@ import { EDITABLE_SELECTOR, boundedVisibleText, composedClosest, openShadowMatch
  * title and text before anything in it is read.
  */
 
-const MAX_FRAMES = 20;
-const MAX_DEPTH = 3;
+/**
+ * Far above what a course page holds, embedded videos included, and low enough
+ * to check on every read and action. A page past either limit has frames nobody
+ * looked at, so it is restricted rather than presumed ordinary.
+ */
+const MAX_FRAMES = 200;
+const MAX_DEPTH = 8;
 
 type Classify = (url: string) => PageType | null;
 
@@ -24,11 +29,16 @@ function documentIn(frame: Element): Document | null {
   }
 }
 
+const isInline = (url: string) => url.startsWith('about:');
+
 /** Where a frame is now, or where it was told to go when that cannot be read. */
 function addressOf(frame: Element, inner: Document | null, base: string): string {
-  if (inner?.URL && !inner.URL.startsWith('about:')) return inner.URL;
+  if (inner?.URL && !isInline(inner.URL)) return inner.URL;
+  // With `srcdoc` the browser ignores `src`, and neither says nowhere to go.
+  const told = frame.hasAttribute('srcdoc') ? null : frame.getAttribute('src')?.trim();
+  if (!told) return '';
   try {
-    return new URL(frame.getAttribute('src') ?? '', base).href;
+    return new URL(told, base).href;
   } catch {
     return '';
   }
@@ -52,40 +62,60 @@ interface Framed {
   assessment: AssessmentAssessment;
 }
 
-function framesOf(document: Document, classify: Classify, depth = 0): Framed[] {
-  if (depth >= MAX_DEPTH) return [];
-  const found: Framed[] = [];
-  for (const frame of openShadowMatches(document, 'iframe, frame')) {
-    if (found.length >= MAX_FRAMES) break;
-    const inner = documentIn(frame);
-    const url = addressOf(frame, inner, document.URL);
-    const pageType = classify(url) ?? 'unsupported';
-    const assessment = evaluateAssessmentContext({
-      pageType,
-      url,
-      ...(inner ? { pageTitle: inner.title, visibleText: boundedVisibleText(inner) } : {}),
-    });
-    found.push({ document: inner, assessment });
-    // Nothing inside a frame that must not be read is looked at either.
-    if (inner && !assessment.restricted) found.push(...framesOf(inner, classify, depth + 1));
-  }
-  return found.slice(0, MAX_FRAMES);
+interface Traversal {
+  frames: Framed[];
+  /** False when a limit was reached with frames still unchecked. */
+  complete: boolean;
+}
+
+function framesOf(document: Document, classify: Classify): Traversal {
+  const found: Traversal = { frames: [], complete: true };
+  // `base` is the last real address on the way in, which an inline document borrows for its links.
+  const visit = (outer: Document, base: string, depth: number): void => {
+    const matches = openShadowMatches(outer, 'iframe, frame');
+    let next = matches.next();
+    for (; !next.done; next = matches.next()) {
+      if (depth >= MAX_DEPTH || found.frames.length >= MAX_FRAMES) {
+        found.complete = false;
+        return;
+      }
+      const frame = next.value;
+      const inner = documentIn(frame);
+      const url = addressOf(frame, inner, base);
+      // Content that came with the page has no route to vouch for it as a
+      // listing, whatever surrounds it, so its text always counts.
+      const pageType = inner && isInline(inner.URL) ? 'unsupported' : classify(url) ?? 'unsupported';
+      const assessment = evaluateAssessmentContext({
+        pageType,
+        url,
+        ...(inner ? { pageTitle: inner.title, visibleText: boundedVisibleText(inner) } : {}),
+      });
+      found.frames.push({ document: inner, assessment });
+      // Nothing inside a frame that must not be read is looked at either.
+      if (inner && !assessment.restricted) visit(inner, isInline(inner.URL) ? base : inner.URL, depth + 1);
+    }
+    if (!next.value) found.complete = false;
+  };
+  visit(document, document.URL, 0);
+  return found;
 }
 
 /** Same-origin documents shown in this page that may be read. */
 export function readableFrames(document: Document, classify: Classify): Document[] {
-  return framesOf(document, classify).flatMap((frame) => (frame.document?.body && !frame.assessment.restricted ? [frame.document] : []));
+  return framesOf(document, classify).frames.flatMap((frame) => (frame.document?.body && !frame.assessment.restricted ? [frame.document] : []));
 }
 
 /**
  * The assessment boundary for a page as the student sees it: its address, title
  * and text, and those of every frame it shows. Reading and acting both ask
  * here, so neither can go where the other would not. A page that embeds an
- * attempt is restricted as a whole.
+ * attempt is restricted as a whole, and so is one with more frames than were
+ * checked.
  */
 export function assessOpenPage(input: { document: Document; url: string; pageType: PageType; classify: Classify }): AssessmentAssessment {
   const { document, url, pageType, classify } = input;
   const own = evaluateAssessmentContext({ pageType, url, pageTitle: document.title, visibleText: boundedVisibleText(document) });
   if (own.restricted) return own;
-  return framesOf(document, classify).find((frame) => frame.assessment.restricted)?.assessment ?? own;
+  const { frames, complete } = framesOf(document, classify);
+  return frames.find((frame) => frame.assessment.restricted)?.assessment ?? (complete ? own : UNCHECKED_CONTENT);
 }

@@ -3,7 +3,8 @@ import { identifierOf, pathIdentifiers, repeatsPath } from './d2lIdentifiers';
 /** DOM utilities are intentionally read-only; adapters run against the live LMS page. */
 
 /** Native, open roots only; bounded even when a page has few matching controls. */
-export function* openShadowMatches(root: ParentNode, selector: string): Generator<Element> {
+/** Yields matches in document order. Returns false when it stopped before the end of the page. */
+export function* openShadowMatches(root: ParentNode, selector: string): Generator<Element, boolean> {
   const pending: Element[] = [];
   let element = root.firstElementChild;
   let visited = 0;
@@ -16,6 +17,7 @@ export function* openShadowMatches(root: ParentNode, selector: string): Generato
     if (shadowChild && lightChild) pending.push(lightChild);
     element = shadowChild ?? lightChild ?? pending.pop() ?? null;
   }
+  return element === null;
 }
 
 export function composedParent(element: Element): Element | null {
@@ -28,6 +30,8 @@ export function composedParent(element: Element): Element | null {
 /** What the student writes in, as opposed to what the page says. */
 export const EDITABLE_SELECTOR = '[contenteditable="" i], [contenteditable="true" i], [contenteditable="plaintext-only" i]';
 
+const STUDENT_TEXT_SELECTOR = `textarea, ${EDITABLE_SELECTOR}`;
+
 /** The nearest match at or above an element, looking out of shadow roots too. */
 export function composedClosest(element: Element, selector: string): Element | null {
   let current: Element | null = element;
@@ -35,17 +39,22 @@ export function composedClosest(element: Element, selector: string): Element | n
   return current;
 }
 
+/** Whether an element is, or is part of, something the student writes in. */
+export function isStudentText(element: Element): boolean {
+  return element.ownerDocument.designMode === 'on' || composedClosest(element, STUDENT_TEXT_SELECTOR) !== null;
+}
+
 /** Link text can be projected through slots instead of stored on the anchor. */
 export function elementLabelText(element: Element, limit = 500): string {
-  return composedText(element, limit, false);
+  return composedText(element, limit, { visibleOnly: false });
 }
 
 /** Assessment checks run on this bounded view before page content is stored. */
 export function boundedVisibleText(document: Document, limit = 4_000): string {
-  return document.body ? composedText(document.body, limit, true) : '';
+  return document.body ? composedText(document.body, limit, { visibleOnly: true }) : '';
 }
 
-function composedText(element: Element, limit: number, visibleOnly: boolean): string {
+function composedText(element: Element, limit: number, { visibleOnly, except = '' }: { visibleOnly: boolean; except?: string }): string {
   const pending: Node[] = [element];
   const maxVisited = 50_000;
   let text = '';
@@ -65,6 +74,7 @@ function composedText(element: Element, limit: number, visibleOnly: boolean): st
     }
     if (node instanceof Element) {
       if (node.matches('script, style, noscript, template')) continue;
+      if (except && node.matches(except)) continue;
       if (visibleOnly) {
         if (node.matches('[hidden]')) continue;
         const style = element.ownerDocument.defaultView?.getComputedStyle(node);
@@ -105,6 +115,15 @@ export function allMatches(root: ParentNode, selectors: readonly string[]): Elem
 
 export function normalizedText(element: Element | null): string {
   return element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+/** An element's text without anything the student wrote inside it. */
+export function courseText(element: Element): string {
+  if (isStudentText(element)) return '';
+  if (!element.querySelector(STUDENT_TEXT_SELECTOR)) return normalizedText(element);
+  const copy = element.cloneNode(true) as Element;
+  for (const own of copy.querySelectorAll(STUDENT_TEXT_SELECTOR)) own.remove();
+  return normalizedText(copy);
 }
 
 export function attributeText(element: Element, names: readonly string[]): string {
@@ -171,6 +190,7 @@ export function extractWeight(text: string): number | null {
   return weight >= 0 && weight <= 100 ? weight : null;
 }
 
+/** What the page says. Never what the student is writing on it: this text can go to a cloud model. */
 export function readablePageText(document: Document): { text: string; warnings: string[] } {
   const warnings: string[] = [];
   const region = firstMatch(document, ['main', '[role="main"]', '.d2l-page-main', '#d2l-main-wrapper']);
@@ -181,8 +201,10 @@ export function readablePageText(document: Document): { text: string; warnings: 
   // Clone before removing navigation and scripts: the content script must not
   // alter a D2L skin, because skins often share nodes with its own controls.
   const copy = source.cloneNode(true) as Element;
-  for (const element of copy.querySelectorAll(`script, style, noscript, nav, header, footer, [aria-hidden="true"], textarea, ${EDITABLE_SELECTOR}`)) element.remove();
-  const text = normalizedText(copy).slice(0, 20_000) || boundedVisibleText(document, 20_000);
+  for (const element of copy.querySelectorAll(`script, style, noscript, nav, header, footer, [aria-hidden="true"], ${STUDENT_TEXT_SELECTOR}`)) element.remove();
+  const text = (isStudentText(source) ? '' : normalizedText(copy).slice(0, 20_000))
+    // Text a component draws is not in the clone.
+    || (isStudentText(document.body) ? '' : composedText(document.body, 20_000, { visibleOnly: true, except: STUDENT_TEXT_SELECTOR }));
   if (!text) warnings.push('Readable content was empty or the page is still loading.');
   return { text, warnings };
 }
