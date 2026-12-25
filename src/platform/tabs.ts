@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { resolveAdapter, samePage } from '@/core/adapters';
+import { withLock } from './locks';
 
 /**
  * Tab and tab-group capabilities.
@@ -95,28 +97,42 @@ export function operationIdOf(url: string | undefined): string | null {
   }
 }
 
-/** The page an address leads to, without the parts a page may rewrite as it loads. */
-function destinationOf(url: string): string | null {
-  try {
-    const { origin, pathname } = new URL(url);
-    return `${origin}${pathname}`;
-  } catch {
-    return null;
-  }
+/** The page Motion asked for, by the course and item it names rather than the path they share. */
+function isWhereMotionSentIt(url: string, expected: string): boolean {
+  if (operationIdOf(url) !== operationIdOf(expected)) return false;
+  if (samePage(url, expected)) return true;
+  // An address no adapter knows has no identity to compare, so it must match whole.
+  return resolveAdapter(url) === null && url === expected;
 }
 
+/** Tab events overlap, so a marker is read and used up under one lock. */
+const MARKER_LOCK = 'motion:tab-markers';
+
 /**
- * True once per tab: for the first address it loads, when that is where Motion
- * sent it. The marker itself proves nothing afterwards, because a link the
- * student follows can carry it along. The operation record stays, for finding
- * the tab again after a worker restart.
+ * Whether Motion itself caused this load, which uses up the marker that says so.
+ *
+ * An opened tab's marker counts once: for the first address it loads, when that
+ * is where Motion sent it. The marker in the address proves nothing afterwards,
+ * because a link the student follows can carry it along. The operation record
+ * stays, for finding the tab again after a worker restart.
  */
-export async function consumeOpeningLoad(tabId: number, url: string): Promise<boolean> {
-  const key = `${OPENING_KEY_PREFIX}${tabId}`;
-  const expected = (await chrome.storage.session.get(key))[key];
-  if (typeof expected !== 'string') return false;
-  await chrome.storage.session.remove(key);
-  return operationIdOf(url) === operationIdOf(expected) && destinationOf(url) === destinationOf(expected);
+export async function consumeOwnLoad(tabId: number, url: string): Promise<boolean> {
+  return withLock(MARKER_LOCK, async () => {
+    const key = `${OPENING_KEY_PREFIX}${tabId}`;
+    const expected = (await chrome.storage.session.get(key))[key];
+    if (typeof expected === 'string') await chrome.storage.session.remove(key);
+    const opened = typeof expected === 'string' && isWhereMotionSentIt(url, expected);
+
+    const { [String(tabId)]: navigated, ...others } = await navigationMarkers();
+    if (navigated !== undefined) await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: others });
+    return opened || navigated !== undefined;
+  });
+}
+
+async function navigationMarkers(): Promise<Record<string, string>> {
+  const raw = (await chrome.storage.session.get(NAVIGATION_MARKERS_KEY))[NAVIGATION_MARKERS_KEY];
+  if (typeof raw !== 'object' || raw === null) return {};
+  return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 }
 
 /**
@@ -129,16 +145,9 @@ export async function navigateOwned(tabId: number, url: string, marker: string):
     throw new Error(`Refusing to navigate to a non-https URL: ${url.slice(0, 40)}`);
   }
 
-  const stored = await chrome.storage.session.get(NAVIGATION_MARKERS_KEY);
-  const current = stored[NAVIGATION_MARKERS_KEY];
-  const markers: Record<string, string> = {};
-  if (typeof current === 'object' && current !== null) {
-    for (const [key, value] of Object.entries(current)) {
-      if (typeof value === 'string') markers[key] = value;
-    }
-  }
-  markers[String(tabId)] = marker;
-  await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: markers });
+  await withLock(MARKER_LOCK, async () => {
+    await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: { ...(await navigationMarkers()), [String(tabId)]: marker } });
+  });
   return chrome.tabs.update(tabId, { url });
 }
 

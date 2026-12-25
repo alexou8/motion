@@ -1,7 +1,7 @@
 import { appendActivity, releaseTab, type AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { sessionRepository, updateSession } from '@/core/storage/repositories';
-import { ChromeTabs, NAVIGATION_MARKERS_KEY, consumeOpeningLoad, type LiveTab, type TabsCapability } from '@/platform/tabs';
+import { ChromeTabs, consumeOwnLoad, type LiveTab, type TabsCapability } from '@/platform/tabs';
 
 const TAB_GROUP_ID_NONE = -1;
 
@@ -68,19 +68,6 @@ export async function liveWorkspaceGroupId(
   return (await tabs.groupExists(workspace.groupId)) ? workspace.groupId : null;
 }
 
-async function consumeNavigationMarker(tabId: number): Promise<boolean> {
-  const stored = await chrome.storage.session.get(NAVIGATION_MARKERS_KEY);
-  const raw = stored[NAVIGATION_MARKERS_KEY];
-  if (typeof raw !== 'object' || raw === null) return false;
-
-  const markers = Object.fromEntries(
-    Object.entries(raw).filter(([key, value]) => key !== String(tabId) && typeof value === 'string'),
-  );
-  const hadMarker = Object.prototype.hasOwnProperty.call(raw, String(tabId));
-  if (hadMarker) await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: markers });
-  return hadMarker;
-}
-
 function convertOwnedToAdopted(session: AgentSession, tabId: number, timestamp: string): AgentSession {
   const workspace = session.workspace;
   if (!workspace.ownedTabIds.includes(tabId)) return session;
@@ -120,8 +107,7 @@ export async function onTabUpdated(
   tab: chrome.tabs.Tab,
 ): Promise<void> {
   const navigated = changeInfo.url !== undefined;
-  const motionNavigation = changeInfo.url !== undefined
-    && ((await consumeNavigationMarker(tabId)) || (await consumeOpeningLoad(tabId, changeInfo.url)));
+  const motionNavigation = changeInfo.url !== undefined && (await consumeOwnLoad(tabId, changeInfo.url));
   if (changeInfo.groupId === undefined && !navigated) return;
 
   const { db, records } = await sessions();
