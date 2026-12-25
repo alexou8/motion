@@ -15,6 +15,8 @@ Releases before 0.2.0 are described on the
   time Motion noticed.
 - You choose a source or set the date yourself. The choice survives reading the
   pages again, and a new date from the course is raised instead of hidden.
+- A time with no zone stays marked for review until a second source gives the
+  same time. A page that names only the day does not settle it.
 - "Not submitted" and "0 submissions" no longer mark work as handed in.
 
 ### Checklists
@@ -23,13 +25,22 @@ Releases before 0.2.0 are described on the
   instructions that were added, reworded or removed.
 - Items link to the sentence they came from.
 
+### Coursework
+
+- Search stays in view and the other filters sit behind one button that counts
+  the active ones, so saved items start on the first screen.
+
 ### Safety
 
 - An approval covers one control and exactly what it would send. If the page
   changes either, Motion asks again. The question lists every answer the form
-  holds and counts what the page keeps hidden.
-- Motion stands back when any frame in a page looks like a graded attempt.
-- A tab becomes yours as soon as you navigate it away from what Motion opened.
+  holds and counts what the page keeps hidden, values in fields out of sight
+  included.
+- Motion stands back when any frame in a page looks like a graded attempt, or
+  when a page has more frames than it can check.
+- A tab becomes yours as soon as you navigate it away from what Motion opened,
+  or when Brightspace sends it somewhere Motion did not ask for.
+- A draft you are writing on a page is left out when you ask about that page.
 - A request to a cloud model stays within the stated 24,000 characters,
   including text Motion adds.
 
