@@ -26,6 +26,13 @@ export function samePage(a: string, b: string): boolean {
   return identity !== null && adapter === resolveAdapter(b) && adapter?.pageIdentity(b) === identity;
 }
 
+/** Whether one address names a different item than the other, such as another assignment. */
+export function namesAnotherItem(a: string, b: string): boolean {
+  const theirs = resolveAdapter(b)?.itemIds(b);
+  const ours = resolveAdapter(a)?.itemIds(a);
+  return [...(ours ?? [])].some(([name, id]) => theirs?.has(name) === true && theirs.get(name) !== id);
+}
+
 export function adapterById(id: string): LearningPlatformAdapter | null {
   return adapters.find((adapter) => adapter.id === id) ?? null;
 }

@@ -1,3 +1,5 @@
+import { identifierOf } from './d2lIdentifiers';
+
 /** DOM utilities are intentionally read-only; adapters run against the live LMS page. */
 
 /** Native, open roots only; bounded even when a page has few matching controls. */
@@ -104,23 +106,18 @@ export function attributeText(element: Element, names: readonly string[]): strin
 }
 
 /**
- * Query parameters that say which course or item a page is. Everything else in
- * a query (session, tracking, view state) is dropped before a URL is stored.
- */
-const PAGE_IDENTITY_PARAMS = new Set(['ou', 'orgunitid', 'db', 'qi', 'forumid', 'topicid']);
-
-/**
  * The URL Motion stores as a source. Brightspace serves every assignment from
  * one path and tells them apart by numeric ids in the query, so dropping the
  * whole query would leave a link that opens nothing. An id the path already
- * states adds nothing and is dropped too.
+ * states adds nothing and is dropped too, as is everything else in the query:
+ * session, tracking and view state.
  */
 export function canonicalUrl(url: string): string {
   try {
     const parsed = new URL(url);
     const path = parsed.pathname.split('/');
     const identity = [...parsed.searchParams].filter(
-      ([key, value]) => PAGE_IDENTITY_PARAMS.has(key.toLowerCase()) && /^\d+$/.test(value) && !path.includes(value),
+      ([key, value]) => identifierOf(key) !== null && /^\d+$/.test(value) && !path.includes(value),
     );
     parsed.search = new URLSearchParams(identity).toString();
     parsed.hash = '';

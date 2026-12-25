@@ -10,6 +10,10 @@ describe('canonicalUrl', () => {
     );
   });
 
+  it.each(['folderId=11', 'quizId=11', 'tid=11', 'fid=11'])('keeps %s, which names the item just as well', (id) => {
+    expect(canonicalUrl(`${LMS}/d2l/lms/page.d2l?ou=101&${id}`)).toBe(`${LMS}/d2l/lms/page.d2l?ou=101&${id}`);
+  });
+
   it('drops session, tracking and view parameters, and the fragment', () => {
     expect(
       canonicalUrl(`${LMS}/d2l/lms/dropbox/user/folders_list.d2l?ou=101&isprv=0&d2l_token=secret&motion_op=x#row`),

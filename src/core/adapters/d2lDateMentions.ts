@@ -1,6 +1,7 @@
-import type { DateMention, Provenance } from '@/core/domain';
+import type { DateMention, PageType, Provenance } from '@/core/domain';
 import { MAX_DATE_MENTIONS } from '@/core/domain';
 import { datesIn } from '@/core/parse/dueDate';
+import { isEditable, readableFrames } from './frames';
 import { elementLabelText, normalizedText, openShadowMatches } from './dom';
 
 /**
@@ -16,6 +17,8 @@ const BLOCK_SELECTOR = 'li, p, tr, dd, blockquote, div, h1, h2, h3, h4';
 /** D2L's own date fields and list rows, which are read as fields, not prose. */
 const FIELD_SELECTOR = '.d2l-dates-text, .d2l-folderdates-wrapper';
 const HIDDEN_SELECTOR = '[hidden], [aria-hidden="true"], template, script, style, noscript';
+/** What the student is writing is not something the course said. */
+const EDITOR_SELECTOR = '[contenteditable=""], [contenteditable="true"]';
 const HEADING_SELECTOR = 'h1, h2, h3, h4, .d2l-heading, .d2l-htmlblock-title';
 const ITEM_SELECTOR = 'article, section, li, .d2l-datalist-item, .d2l-widget';
 const MAX_TEXT = 600;
@@ -32,6 +35,7 @@ export interface DateMentionContext {
   /** Page chrome, supplied by the adapter that knows the platform. */
   navigationSelector: string;
   taskIdForHref(href: string): string | null;
+  classifyUrl(url: string): PageType | null;
 }
 
 /** Header text for each column, or null when the table does not name them. */
@@ -75,24 +79,17 @@ function headingFor(block: Element): string | undefined {
   return normalizedText(heading ?? null).slice(0, 300) || undefined;
 }
 
-/** The page, and any same-origin document it shows inline, as Brightspace does for a syllabus file. */
-function documentsOf(document: Document): Document[] {
-  const framed = Array.from(document.querySelectorAll('iframe')).flatMap((frame) => {
-    try {
-      return frame.contentDocument?.body ? [frame.contentDocument] : [];
-    } catch {
-      return [];
-    }
-  });
-  return [document, ...framed.slice(0, 5)];
+/** The page, and any document it shows inline, as Brightspace does for a syllabus file. */
+function documentsOf({ document, classifyUrl }: DateMentionContext): Document[] {
+  return [document, ...readableFrames(document, classifyUrl).filter((framed) => !isEditable(framed))];
 }
 
 export function d2lDateMentions(context: DateMentionContext): DateMention[] {
   const mentions: DateMention[] = [];
   const seen = new Set<string>();
-  for (const document of documentsOf(context.document)) {
+  for (const document of documentsOf(context)) {
     for (const block of openShadowMatches(document, BLOCK_SELECTOR)) {
-      if (block.closest(`${context.navigationSelector}, ${HIDDEN_SELECTOR}, ${FIELD_SELECTOR}`)) continue;
+      if (block.closest(`${context.navigationSelector}, ${HIDDEN_SELECTOR}, ${EDITOR_SELECTOR}, ${FIELD_SELECTOR}`)) continue;
       const isRow = block.matches('tr');
       // A row is read whole; anything else only at its innermost block.
       if (!isRow && (block.closest('tr') || block.querySelector(BLOCK_SELECTOR))) continue;

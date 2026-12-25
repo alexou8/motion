@@ -68,6 +68,24 @@ describe('course text with dates', () => {
     expect(framed?.text).toBe('Lab 4 due October 28, 2026');
   });
 
+  it.each<[string, string, (inner: Document) => void]>([
+    ['the address of an attempt', `${ORIGIN}/d2l/lms/quizzing/user/attempt/201?ou=363`, () => undefined],
+    ['the text of a timed attempt', `${ORIGIN}/tools/practice`, (inner) => { inner.body.append('Time remaining: 10:00'); }],
+    ['an editor holding the student\u2019s own words', `${ORIGIN}/d2l/editor`, (inner) => { inner.body.setAttribute('contenteditable', 'true'); }],
+  ])('reads nothing from a frame with %s', (_what, url, change) => {
+    const found = mentions('<main><p>Lab 3 due October 14, 2026</p><iframe></iframe></main>', TOPIC, (document) => {
+      const inner = new DOMParser().parseFromString('<p>Lab 4 due October 28, 2026</p>', 'text/html');
+      Object.defineProperty(inner, 'URL', { value: url });
+      change(inner);
+      Object.defineProperty(document.querySelector('iframe'), 'contentDocument', { value: inner });
+    });
+    expect(found.map((entry) => entry.text)).toEqual(['Lab 3 due October 14, 2026']);
+  });
+
+  it('does not take what the student is writing for something the course said', () => {
+    expect(mentions('<div contenteditable="true"><p>Lab 3 due October 14, 2026</p></div>')).toEqual([]);
+  });
+
   it.each([
     ['a discussion, where other students write', `${ORIGIN}/d2l/le/363/discussions/topics/8/View`],
     ['a quiz attempt', `${ORIGIN}/d2l/lms/quizzing/user/attempt/201?ou=363`],

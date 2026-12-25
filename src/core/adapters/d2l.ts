@@ -28,6 +28,7 @@ import {
 } from './dom';
 import { d2lDateMentions } from './d2lDateMentions';
 import { HOST_PATTERNS } from './d2lHosts';
+import { aliasesOf, identifierOf, identifiersIn } from './d2lIdentifiers';
 import type { AdapterInput, LearningPlatformAdapter, PageDetection } from './types';
 import { evaluateAssessmentContext } from '@/core/policy/assessment';
 
@@ -237,19 +238,6 @@ type TaskCandidate = {
   readonly observedTitle?: string;
 };
 
-const TASK_ID_QUERY_ALIASES = new Map<string, string>([
-  ['ou', 'ou'],
-  ['orgunitid', 'ou'],
-  ['db', 'db'],
-  ['qi', 'qi'],
-  ['tid', 'topicId'],
-  ['topic', 'topicId'],
-  ['topicid', 'topicId'],
-  ['fid', 'forumId'],
-  ['forum', 'forumId'],
-  ['forumid', 'forumId'],
-]);
-
 const TASK_ROUTE_PATTERNS: readonly { pattern: RegExp; route: RouteTask }[] = [
   {
     pattern: /\/d2l\/lms\/dropbox\/user\/(?:folder_submit_files|folder_user_view_src)(?:\.d2l)?(?:[/?]|$)/i,
@@ -307,7 +295,7 @@ function canonicalTaskIdentity(href: string, courseId: string): string | null {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
     const params = Array.from(parsed.searchParams.entries())
       .flatMap(([key, value]) => {
-        const canonicalKey = TASK_ID_QUERY_ALIASES.get(key.toLowerCase());
+        const canonicalKey = identifierOf(key);
         return canonicalKey && value.trim() ? [[canonicalKey, value.trim()] as const] : [];
       })
       .sort(([leftKey, leftValue], [rightKey, rightValue]) => leftKey.localeCompare(rightKey) || leftValue.localeCompare(rightValue));
@@ -344,12 +332,12 @@ function entityIdFromPath(href: string, pattern: RegExp): string | null {
 
 function entityIdFromHref(href: string, kind: TaskKind): string | null {
   switch (kind) {
-    case 'assignment': return queryValue(href, ['db', 'folderId']);
-    case 'quiz': return queryValue(href, ['qi', 'quizId']);
+    case 'assignment': return queryValue(href, aliasesOf('db'));
+    case 'quiz': return queryValue(href, aliasesOf('qi'));
     case 'discussion':
-      return entityIdFromPath(href, /\/discussions\/topics\/(\d+)/i) ?? queryValue(href, ['topicId', 'tid']);
+      return entityIdFromPath(href, /\/discussions\/topics\/(\d+)/i) ?? queryValue(href, aliasesOf('topicId'));
     case 'content':
-      return entityIdFromPath(href, /\/viewContent\/(\d+)/i) ?? queryValue(href, ['topicId', 'tid']);
+      return entityIdFromPath(href, /\/viewContent\/(\d+)/i) ?? queryValue(href, aliasesOf('topicId'));
     default: return null;
   }
 }
@@ -645,12 +633,12 @@ function statusCells(row: Element): string[] {
 }
 
 function courseExternalId(url: string): string | null {
-  return queryValue(url, ['ou', 'orgUnitId']) ?? courseIdFromUrl(url);
+  return queryValue(url, aliasesOf('ou')) ?? courseIdFromUrl(url);
 }
 
 function courseIdForTask(candidate: TaskCandidate, courseId: string | null): string | null {
   const pathId = candidate.href && candidate.route?.kind === 'content' ? courseIdFromUrl(candidate.href) : null;
-  const localId = pathId ?? (candidate.href ? queryValue(candidate.href, ['ou', 'orgUnitId']) : null);
+  const localId = pathId ?? (candidate.href ? queryValue(candidate.href, aliasesOf('ou')) : null);
   const resolved = localId ?? courseId;
   return resolved ? `d2l:${resolved}` : null;
 }
@@ -892,13 +880,21 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
       // An id the path already states is the same page with or without it.
       const ids = [...parsed.searchParams]
         .flatMap(([key, value]) => {
-          const name = TASK_ID_QUERY_ALIASES.get(key.toLowerCase());
+          const name = identifierOf(key);
           return name && value.trim() && !segments.includes(value.trim()) ? [`${name}=${value.trim()}`] : [];
         })
         .sort();
       return `${parsed.origin}${path.toLowerCase()}?${[...new Set(ids)].join('&')}`;
     } catch {
       return null;
+    }
+  }
+
+  itemIds(url: string): ReadonlyMap<string, string> {
+    try {
+      return identifiersIn(new URL(url));
+    } catch {
+      return new Map();
     }
   }
 
@@ -982,6 +978,7 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
       ...(own ? { ownTaskId: own } : {}),
       navigationSelector: NAVIGATION_REGION_SELECTOR,
       taskIdForHref,
+      classifyUrl: (url) => this.classifyUrl(url),
     });
   }
 
