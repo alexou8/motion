@@ -1,7 +1,11 @@
 # Installing Motion
 
-Motion is not in the Chrome Web Store. It has not been submitted or approved
-there. Install it from a GitHub release and load it unpacked.
+## From the Chrome Web Store
+
+[Add Motion to Chrome](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh).
+Chrome keeps it up to date. The store has version 0.1.2; a newer version appears
+there only after it is uploaded and reviewed. To run a newer one first, use a
+GitHub release.
 
 ## From a release
 

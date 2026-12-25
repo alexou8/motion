@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Motion
 
-> Last updated: 2026-10-04. Local submission materials prepared; not submitted or approved.
+> Last updated: 2026-12-25. [Version 0.1.2 is live](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh); 0.2.0 has not been uploaded.
 
 ## Store listing
 
