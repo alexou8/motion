@@ -7,10 +7,10 @@ import {
   type PageContent,
   type PageType,
   type TaskKind,
-  type TaskStatus,
 } from '@/core/domain';
 import type { ActionType } from '@/core/policy';
 import { parseDueDate } from '@/core/parse/dueDate';
+import { readStatusWording, statusForClaim } from '@/core/status';
 import {
   absoluteUrl,
   allMatches,
@@ -574,12 +574,19 @@ function taskTitle(candidate: TaskCandidate): string {
   return normalizedText(firstMatch(candidate.row, ['h1', 'h2', 'h3', 'h4', 'd2l-link']));
 }
 
+const DUE_MARKER = /\b(?:due(?:\s+on)?|submit by)\b/i;
+
 function dueText(element: Element): string {
   const datesText = element.querySelector('.d2l-dates-text, .d2l-folderdates-wrapper');
   const dateRows = datesText?.matches('.d2l-folderdates-wrapper')
     ? Array.from(datesText.querySelectorAll('.d2l-folderdate-wrapper-row')).map(normalizedText).filter(Boolean).join(' ')
     : '';
-  const rowText = Array.from(element.children).map(normalizedText).filter(Boolean).join(' ') || normalizedText(element);
+  const wholeRow = Array.from(element.children).map(normalizedText).filter(Boolean).join(' ') || normalizedText(element);
+  // On an assignment's own page the row also holds the instructions, which can
+  // state dates of their own. The due date is the one in D2L's date field;
+  // dates in prose are read separately, as evidence from that prose.
+  const dateField = dateRows || normalizedText(datesText);
+  const rowText = DUE_MARKER.test(dateField) ? dateField : wholeRow;
   const dueMarkers = Array.from(rowText.matchAll(/\b(?:due(?:\s+on)?|submit by)\b/gi));
   const lastDueMarker = dueMarkers.at(-1);
   if (lastDueMarker?.index !== undefined) {
@@ -603,16 +610,34 @@ function dueText(element: Element): string {
   return '';
 }
 
-function statusFor(element: Element): TaskStatus {
-  const titleAndDateSelector = `${TASK_NAME_SELECTORS.join(', ')}, a, d2l-link, h1, h2, h3, h4, h5, h6, time, .d2l-dates-text, .d2l-folderdates-wrapper`;
-  if (element.matches(titleAndDateSelector)) return 'todo';
-  const copy = element.cloneNode(true) as Element;
-  for (const titleOrDate of copy.querySelectorAll(titleAndDateSelector)) titleOrDate.remove();
-  const status = copy.textContent?.match(/\b(submitted|completed|graded|attempt \d+)\b/i)?.[1]?.toLowerCase();
-  if (status === 'submitted') return 'submitted';
-  if (status === 'graded' || status === 'completed') return 'graded';
-  if (status?.startsWith('attempt ')) return 'in-progress';
-  return 'todo';
+/** The submission count D2L links to its history: status, not navigation. */
+const SUBMISSION_HISTORY_PATTERN = /\/d2l\/lms\/dropbox\/user\/folders_history(?:\.d2l)?(?:[/?#]|$)/i;
+const STATUS_BLOCK_SELECTOR = 'td, th, li, p, div, dd, dt';
+
+/**
+ * The parts of a row that could state completion, one string per cell.
+ *
+ * Cell by cell, because joining a row's text lets words from different cells
+ * read as one statement. Titles, dates and embedded instructions are removed
+ * first: an assignment called "Submitted drafts" says nothing about status.
+ */
+function statusCells(row: Element): string[] {
+  const titleAndDateSelector = `${TASK_NAME_SELECTORS.join(', ')}, d2l-link, h1, h2, h3, h4, h5, h6, time, .d2l-dates-text, .d2l-folderdates-wrapper`;
+  if (row.matches(`a, ${titleAndDateSelector}`)) return [];
+  const copy = row.cloneNode(true) as Element;
+  for (const element of copy.querySelectorAll(`${titleAndDateSelector}, section, article, table, ul, ol, form, script, style`))
+    element.remove();
+  for (const link of copy.querySelectorAll('a')) {
+    if (!SUBMISSION_HISTORY_PATTERN.test(link.getAttribute('href') ?? '')) link.remove();
+  }
+  const cells: string[] = [];
+  for (const block of [copy, ...copy.querySelectorAll(STATUS_BLOCK_SELECTOR)]) {
+    const own = block.cloneNode(true) as Element;
+    for (const nested of own.querySelectorAll(STATUS_BLOCK_SELECTOR)) nested.remove();
+    const text = normalizedText(own);
+    if (text) cells.push(text);
+  }
+  return cells;
 }
 
 function courseExternalId(url: string): string | null {
@@ -648,7 +673,7 @@ function makeTask(candidate: TaskCandidate, input: AdapterInput, pageType: PageT
   // Brightspace uses the same date wrapper for an availability window. An end
   // is useful as a review hint, but it is not the assignment's due date unless
   // the row explicitly says due/submit by.
-  const due = /\b(?:due(?:\s+on)?|submit by)\b/i.test(dueRaw)
+  const due = DUE_MARKER.test(dueRaw)
     ? parsedDue
     : { ...parsedDue, confidence: 'low' as const };
   // A concrete content topic is trackable coursework even without a deadline.
@@ -658,6 +683,16 @@ function makeTask(candidate: TaskCandidate, input: AdapterInput, pageType: PageT
   const hasDateEvidence = due.iso !== null;
   if ((!hasRouteEvidence && !hasDateEvidence) || !title || !resolvedCourseId) return null;
 
+  const provenance: CourseTask['provenance'] = {
+    sourceUrl: canonicalUrl(input.url),
+    pageTitle: pageTitle(input.document),
+    platformId: 'd2l',
+    pageType,
+    capturedAt,
+    extractionVersion: EXTRACTION_VERSION,
+    strategy: candidate.strategy,
+  };
+  const wording = readStatusWording(statusCells(candidate.row));
   const normalizedTitle = title.toLowerCase().replace(/\s+/g, ' ').trim();
   const taskCourseId = resolvedCourseId.replace(/^d2l:/, '');
   const quizId = candidate.anchor && pageType === 'quiz-list' ? quizIdFromAnchor(candidate.anchor) : null;
@@ -675,17 +710,12 @@ function makeTask(candidate: TaskCandidate, input: AdapterInput, pageType: PageT
     due,
     dueHistory: [],
     dueConflict: null,
-    status: statusFor(candidate.row),
+    status: wording ? statusForClaim(wording.claim) : 'todo',
+    ...(wording
+      ? { statusEvidence: [{ ...wording, source: 'lms-page' as const, provenance, observedAt: capturedAt }] }
+      : {}),
     weight: extractWeight(normalizedText(candidate.row)),
-    provenance: {
-      sourceUrl: canonicalUrl(input.url),
-      pageTitle: pageTitle(input.document),
-      platformId: 'd2l',
-      pageType,
-      capturedAt,
-      extractionVersion: EXTRACTION_VERSION,
-      strategy: candidate.strategy,
-    },
+    provenance,
     corrections: [],
     studentEdited: false,
     manual: false,

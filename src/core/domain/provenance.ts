@@ -5,7 +5,7 @@ import { z } from 'zod';
  * Stored on every extracted record so a later version can tell which rows were
  * produced by an older, possibly worse, parser and offer to re-verify them.
  */
-export const EXTRACTION_VERSION = 1;
+export const EXTRACTION_VERSION = 2;
 
 /**
  * Where a piece of information came from. Motion never shows an extracted fact

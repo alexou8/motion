@@ -1,5 +1,17 @@
 import { z } from 'zod';
+import {
+  deadlineDecisionSchema,
+  deadlineReadingSchema,
+  dueDateSchema,
+  MAX_DEADLINE_READINGS,
+  MAX_STATUS_EVIDENCE,
+  statusEvidenceSchema,
+  statusReviewSchema,
+  taskStatusSchema,
+} from './evidence';
 import { confidenceSchema, correctionSchema, provenanceSchema } from './provenance';
+
+export * from './evidence';
 
 export const pageTypeSchema = z.enum([
   'dashboard',
@@ -32,9 +44,6 @@ export const ASSESSMENT_PAGE_TYPES: readonly PageType[] = ['quiz-attempt'];
 export const taskKindSchema = z.enum(['assignment', 'quiz', 'discussion', 'content', 'other']);
 export type TaskKind = z.infer<typeof taskKindSchema>;
 
-export const taskStatusSchema = z.enum(['todo', 'in-progress', 'submitted', 'graded', 'archived']);
-export type TaskStatus = z.infer<typeof taskStatusSchema>;
-
 export const courseSchema = z.object({
   id: z.string().min(1),
   platformId: z.string().min(1),
@@ -48,30 +57,6 @@ export const courseSchema = z.object({
   archived: z.boolean().default(false),
 });
 export type Course = z.infer<typeof courseSchema>;
-
-/**
- * A due date as Motion understands it.
- *
- * LMS pages almost never state a timezone. Rather than silently assuming the
- * browser's zone and presenting a false precision, Motion records what evidence
- * it actually had. `zoneEvidence: 'assumed-local'` is the common case and the
- * UI marks those times as approximate.
- */
-export const dueDateSchema = z.object({
-  /** Absolute instant, resolved using `zoneEvidence`. Null when unparseable. */
-  iso: z.string().datetime().nullable(),
-  /** Exact source text, always retained even when parsing succeeds. */
-  raw: z.string(),
-  zoneEvidence: z.enum(['explicit', 'assumed-local', 'none']),
-  /** IANA zone when the page stated one, or the zone that was assumed. */
-  timeZone: z.string().optional(),
-  /** True when the page gave a date but no clock time. */
-  timeAssumed: z.boolean().default(false),
-  confidence: confidenceSchema,
-  /** When this due date was last (re-)observed on a page, for staleness checks. */
-  lastObservedAt: z.string().datetime().optional(),
-});
-export type DueDate = z.infer<typeof dueDateSchema>;
 
 /** A previous LMS observation retained when Learn moves a due date. */
 export const dueHistoryEntrySchema = z.object({
@@ -106,7 +91,20 @@ export const courseTaskSchema = z.object({
   dueChangedAt: z.string().datetime().optional(),
   /** A rescan disagreed with a student-set effective due date. */
   dueConflict: dueConflictSchema,
+  /**
+   * Every date each source stated. `due` above is derived from these and the
+   * student's decision (src/core/deadlines); it is never the only record.
+   * Absent only on rows written before schema v5.
+   */
+  deadlineReadings: z.array(deadlineReadingSchema).max(MAX_DEADLINE_READINGS).optional(),
+  deadlineDecision: deadlineDecisionSchema.nullable().optional(),
+  /** Moves noticed up to this moment have been acknowledged by the student. */
+  deadlineMoveSeenAt: z.string().datetime().optional(),
   status: taskStatusSchema.default('todo'),
+  /** What each source said about completion, oldest first. */
+  statusEvidence: z.array(statusEvidenceSchema).max(MAX_STATUS_EVIDENCE).optional(),
+  /** Set while a completion has no evidence behind it (src/core/status). */
+  statusReview: statusReviewSchema.nullable().optional(),
   /** Percentage of the final grade, when the page stated one. */
   weight: z.number().min(0).max(100).nullable().default(null),
   provenance: provenanceSchema,

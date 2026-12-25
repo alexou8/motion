@@ -252,9 +252,15 @@ function localDateToInstant(parts: DateParts, clock: ClockParts, zone: ZoneParts
   try {
     let instant = localAsUtc - zoneOffsetAt(localAsUtc, zone.timeZone) * 60_000;
     instant = localAsUtc - zoneOffsetAt(instant, zone.timeZone) * 60_000;
-    const actual = formatParts(new Date(instant), zone.timeZone);
-    if (actual.year !== parts.year || actual.month !== parts.month || actual.day !== parts.day || actual.hour !== clock.hour || actual.minute !== clock.minute) return null;
-    return instant;
+    const matches = (candidate: number): boolean => {
+      const actual = formatParts(new Date(candidate), zone.timeZone);
+      return actual.year === parts.year && actual.month === parts.month && actual.day === parts.day
+        && actual.hour === clock.hour && actual.minute === clock.minute;
+    };
+    if (!matches(instant)) return null;
+    // When clocks go back an hour repeats. Nothing on the page says which one
+    // was meant, and for a deadline the earlier one is the safe reading.
+    return matches(instant - 3_600_000) ? instant - 3_600_000 : instant;
   } catch {
     return null;
   }
@@ -316,6 +322,23 @@ export function parseDueDate(raw: string, now: Date, timeZone: string): DueDate 
     timeAssumed: clock.timeAssumed,
     confidence,
   };
+}
+
+const MONTH_WORD =
+  '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const DATE_PATTERN = new RegExp(
+  [
+    '(?<!\\d)\\d{4}-\\d{1,2}-\\d{1,2}(?!\\d)(?:T[\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2})?)?',
+    `\\b${MONTH_WORD}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4}\\b)?`,
+    `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_WORD}\\b(?:,?\\s+\\d{4}\\b)?`,
+    '\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b',
+  ].join('|'),
+  'gi',
+);
+
+/** Every date this parser recognises in `text`, as written and in order. */
+export function datesIn(text: string): string[] {
+  return Array.from(text.matchAll(DATE_PATTERN), (match) => match[0]);
 }
 
 export const dueDateFromText = parseDueDate;
