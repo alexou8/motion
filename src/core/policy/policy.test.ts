@@ -257,6 +257,11 @@ describe('classifyElementConsequence', () => {
     ).toBe('finalize-remote-draft');
   });
 
+  it('treats an image button as the submit button it is', () => {
+    expect(classifyElementConsequence({ tag: 'input', type: 'image', label: 'Go' })).toBe('finalize-remote-draft');
+    expect(classifyElementConsequence({ tag: 'input', type: 'button', label: 'Go' })).toBe('click-element');
+  });
+
   it('classifies a control inside a graded attempt as forbidden regardless of label', () => {
     expect(
       classifyElementConsequence({ tag: 'button', label: 'Next Question', inAttempt: true }),

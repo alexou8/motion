@@ -126,12 +126,15 @@ function canBeReached(box: Box, position: string, container: Element | null, doc
     if (around === root) break;
     if ((placed === 'fixed' || placed === 'absolute') && !anchors(style, placed)) continue;
     placed = style.position;
-    const isPage = around === document.body && rootStyle?.overflowX === 'visible' && rootStyle.overflowY === 'visible';
+    // Paint containment cuts off what sticks out even where the overflow is visible.
+    const cuts = /paint|strict|content/.test(style.contain) || isSet(style.getPropertyValue('content-visibility'), 'visible');
+    const overflowOf = (overflow: string) => (cuts && overflow === 'visible' ? 'clip' : overflow);
+    const isPage = !cuts && around === document.body && rootStyle?.overflowX === 'visible' && rootStyle.overflowY === 'visible';
     // Neither has a box of its own to cut with.
     if (isPage || style.display === 'contents' || style.display === 'inline') continue;
     const sides = boxOf(around.getBoundingClientRect());
-    const left = cutTo(x, sides.x, style.overflowX, around.scrollLeft, around.scrollWidth, style.direction === 'rtl');
-    const top = cutTo(y, sides.y, style.overflowY, around.scrollTop, around.scrollHeight);
+    const left = cutTo(x, sides.x, overflowOf(style.overflowX), around.scrollLeft, around.scrollWidth, style.direction === 'rtl');
+    const top = cutTo(y, sides.y, overflowOf(style.overflowY), around.scrollTop, around.scrollHeight);
     if (!left || !top) return false;
     [x, y] = [left, top];
   }

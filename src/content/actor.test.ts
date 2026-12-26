@@ -287,6 +287,26 @@ describe('content actor', () => {
     expect(refused).toMatchObject({ ok: false, error: 'refused-consequential' });
   });
 
+  it.each(['submit', 'image'])('refuses an ordinary click on a button that has become a %s button since', async (type) => {
+    document.body.innerHTML = '<form method="post" action="/d2l/le/content/363/own"><input type="button" aria-label="Next"></form>';
+    const { buildSnapshot, act } = await loadActor();
+    const sent = vi.spyOn(HTMLFormElement.prototype, 'requestSubmit');
+    const pressed = vi.fn();
+    const button = document.querySelector('input')!;
+    button.addEventListener('click', (event) => { event.preventDefault(); pressed(); });
+    const { snapshotId, elements } = buildSnapshot();
+    button.type = type;
+    expect(act({ type: 'click', snapshotId, handle: elements[0]!.handle })).toMatchObject({ ok: false, error: 'refused-consequential' });
+    expect(pressed).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('names an image button by its alternative text', async () => {
+    document.body.innerHTML = '<form><input type="image" alt="Search" title="Find it"></form>';
+    const { buildSnapshot } = await loadActor();
+    expect(buildSnapshot().elements[0]).toMatchObject({ type: 'image', label: 'Search' });
+  });
+
   it('exposes and follows only secure links on the current LMS origin', async () => {
     document.body.innerHTML = `
       <a id="relative" href="/d2l/le/content/363/viewContent/12">Course reading</a>
@@ -556,11 +576,17 @@ describe('content actor', () => {
 
     it.each([
       ['a link inside an editor', '<div contenteditable="true"><a href="https://a.example/">source</a></div>', () => document.querySelector('[contenteditable] a')!.setAttribute('href', 'https://b.example/')],
+      ['what an editor draws itself', '<x-drawn contenteditable="true"></x-drawn>', () => { document.querySelector('x-drawn')!.shadowRoot!.querySelector('p')!.textContent = 'Swapped'; }],
+      ['what a component in an editor draws', '<div contenteditable="true"><b><x-drawn></x-drawn></b></div>', () => { document.querySelector('x-drawn')!.shadowRoot!.querySelector('p')!.textContent = 'Swapped'; }],
       ['an editor inside a component', '<x-editor></x-editor>', () => { document.querySelector('x-editor')!.shadowRoot!.querySelector('div')!.textContent = 'Swapped'; }],
     ])('notices %s changing', async (_what, extra, change) => {
       if (!customElements.get('x-editor'))
         customElements.define('x-editor', class extends HTMLElement {
           connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<div contenteditable="true">Text</div>'; }
+        });
+      if (!customElements.get('x-drawn'))
+        customElements.define('x-drawn', class extends HTMLElement {
+          connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<p>Drawn</p>'; }
         });
       const { click, submitted } = await approvedClick(PAGE.replace('<textarea', `${extra}<textarea`));
       change();

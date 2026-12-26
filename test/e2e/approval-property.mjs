@@ -74,6 +74,9 @@ function pageSide() {
     (field) => { around(field, 'clip-path:circle(0)'); },
     (field) => { around(field, 'filter:opacity(0)'); },
     (field) => { around(field, 'height:0;overflow:hidden'); },
+    (field) => { around(field, 'height:0;contain:paint'); },
+    (field) => { around(field, 'height:0;contain:strict'); },
+    (field) => { around(field, 'height:0;content-visibility:auto'); },
   ];
   /** Ways a page places a field that the student can still get to. */
   const inReach = [
@@ -84,6 +87,7 @@ function pageSide() {
     (field) => { around(field, 'position:fixed;inset:20px;overflow:auto').firstChild.before(spacer('3000px')); },
     (field) => { around(around(field, 'overflow:hidden;height:1px'), 'position:relative;height:40px'); field.style.cssText = 'position:absolute;top:0;left:0'; },
     (field) => { around(field, 'transform:translateX(20px);overflow:hidden;padding:4px'); },
+    (field) => { around(field, 'contain:paint;padding:4px'); },
   ];
   const spacer = (height) => { const block = document.createElement('div'); block.style.height = height; return block; };
   const around = (field, style) => { const box = document.createElement('div'); box.style.cssText = style; field.replaceWith(box); box.append(field); return box; };
@@ -95,6 +99,7 @@ function pageSide() {
       '<span style="position:absolute;left:-9999px">secret-g</span>', '<span style="position:fixed;left:150vw">secret-h</span>',
       '<div style="height:0;overflow:hidden">secret-i</div>', '<textarea>secret-j</textarea>', '<details><summary></summary>secret-k</details>',
       '<div style="height:20px;overflow:hidden"><br><br>secret-l</div>', '<!-- secret-m --><style>.secret-n {}</style>',
+      '<div style="height:0;contain:content">secret-o</div>',
     ];
     const markup = `answer-editor-${index} <b>as</b> written, ${pick(parts)}${pick(parts)}<p>and a second line</p>`;
     let body = document.createElement('div');

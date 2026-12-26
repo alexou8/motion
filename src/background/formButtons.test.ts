@@ -118,6 +118,16 @@ describe('a form button in a plan', () => {
     expect((await workflow())?.status).toBe('completed');
   });
 
+  it('asks about an image button like any other submit button', async () => {
+    const { result, engine, pending } = await planClicks(SEARCH.replace('<button>Search</button>', '<input type="image" alt="Search">'), ['Search']);
+    expect(result.blockers).toEqual([]);
+    const [question] = await pending();
+    expect(question).toMatchObject({ action: 'finalize-remote-draft', reviewed: { label: 'Search', formMethod: 'get' } });
+    expect(sent).toEqual([]);
+    await engine.decideApproval(question!.id, true);
+    expect(sent).toEqual(['search']);
+  });
+
   it('says a form that posts may be final', async () => {
     const { pending } = await planClicks('<form id="own" method="post" action="/d2l/le/content/363/own"><button>Continue</button></form>', ['Continue']);
     expect((await pending())[0]).toMatchObject({ effect: expect.stringMatching(/may not be able to undo/), reviewed: { formMethod: 'post' } });

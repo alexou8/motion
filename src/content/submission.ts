@@ -17,7 +17,7 @@
  */
 import { EDITABLE_SELECTOR, isEditable, openShadowMatches } from '@/core/adapters';
 import { MAX_SENT_ENTRIES, MAX_SENT_HIDDEN, MAX_SENT_PREVIEW, type SentEntry } from '@/core/actor/contracts';
-import { contentDigest } from '@/core/policy';
+import { contentDigest, isSubmitType } from '@/core/policy';
 import { controlAround } from '@/content/activation';
 import { isOnShow, isVisible, shownText } from '@/content/visibility';
 
@@ -56,8 +56,8 @@ type Submitter = HTMLButtonElement | HTMLInputElement;
 
 /** The control as a submitter of its form, or null when the browser would not submit for it. */
 export function submitterOf(element: Element): Submitter | null {
-  if (element instanceof HTMLButtonElement) return element.type === 'submit' && element.form ? element : null;
-  if (element instanceof HTMLInputElement) return ['submit', 'image'].includes(element.type) && element.form ? element : null;
+  if (element instanceof HTMLButtonElement) return isSubmitType(element.type) && element.form ? element : null;
+  if (element instanceof HTMLInputElement) return isSubmitType(element.type) && element.form ? element : null;
   return null;
 }
 
@@ -133,14 +133,21 @@ function editorBody(frame: HTMLIFrameElement): HTMLElement | null {
   }
 }
 
+/** An editor's markup, with everything the components in it draw in open shadow roots. */
+function markupIn(editor: Element): string[] {
+  const roots = [editor.shadowRoot, ...Array.from(openShadowMatches(editor, '*'), (inside) => inside.shadowRoot)];
+  if (editor.shadowRoot) roots.push(...Array.from(openShadowMatches(editor.shadowRoot, '*'), (inside) => inside.shadowRoot));
+  return [editor.innerHTML, ...roots.flatMap((root) => root?.innerHTML ?? [])];
+}
+
 /** A field's whole state, including markup in an editor, where a link can change without its text. */
 function fieldState(field: Element): unknown {
   if (field instanceof HTMLInputElement)
     return [field.value, field.checked, ...Array.from(field.files ?? [], fileText)];
   if (field instanceof HTMLSelectElement) return Array.from(field.selectedOptions, (option) => option.value);
   if (field instanceof HTMLTextAreaElement) return field.value;
-  if (field instanceof HTMLIFrameElement) return editorBody(field)?.innerHTML ?? '';
-  return field.innerHTML;
+  const editor = field instanceof HTMLIFrameElement ? editorBody(field) : field;
+  return editor ? markupIn(editor) : '';
 }
 
 /** Fields a page script could gather itself, whether or not the browser would send them. */

@@ -26,6 +26,7 @@ import {
   type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
+import { isSubmitType } from '@/core/policy';
 import { baseUrl, CannotReview, capture, INSIDE_ANOTHER, shownAddress, submissionOf, submitterOf, type Capture } from '@/content/submission';
 import { controlAround } from '@/content/activation';
 import { refusedDestination, type Refusal } from '@/content/destinations';
@@ -119,6 +120,9 @@ function computeLabel(element: Element): string {
   // An input button is labelled by its value.
   if (element instanceof HTMLInputElement && ['submit', 'button', 'reset'].includes(element.type) && element.value.trim())
     return element.value.trim().slice(0, MAX_LABEL_LENGTH);
+  // An image button is labelled by its alternative text.
+  const alt = element instanceof HTMLInputElement && element.type === 'image' && element.alt.trim();
+  if (alt) return alt.slice(0, MAX_LABEL_LENGTH);
 
   const title = element.getAttribute('title')?.trim();
   if (title) return title.slice(0, MAX_LABEL_LENGTH);
@@ -328,8 +332,8 @@ function resolveHandle(snapshotId: string, handle: string): Element | { error: A
 }
 
 function isSubmitLike(descriptor: ElementDescriptor): boolean {
-  if (descriptor.type === 'submit' && descriptor.formMethod === 'post') return true;
-  if (descriptor.tag === 'button' && (descriptor.type ?? 'submit') === 'submit' && descriptor.formMethod === 'post') return true;
+  const type = descriptor.type ?? (descriptor.tag === 'button' ? 'submit' : undefined);
+  if (isSubmitType(type) && descriptor.formMethod === 'post') return true;
   return SUBMIT_LABEL_PATTERN.test(descriptor.label);
 }
 
