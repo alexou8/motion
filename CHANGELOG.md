@@ -56,6 +56,9 @@ Releases before 0.2.0 are described on the
   on a made-up course.
 - `npm run test:approvals`, `test:deadlines` and `test:checklist` run in Chromium.
 - MIT licence file, and a declared range of supported Node versions.
+- Zod 4.6.7, which fixes GHSA-mrhx-c7xc-m3w5 (memory exhaustion while validating
+  oversized input). Records saved by earlier versions still open.
+- CI fails when a shipped dependency has a known high or critical advisory.
 
 ### Upgrading
 

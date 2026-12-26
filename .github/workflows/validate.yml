@@ -57,6 +57,10 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      # Only what ships. A high advisory fails here until the dependency is updated.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Type check
         run: npm run typecheck
 

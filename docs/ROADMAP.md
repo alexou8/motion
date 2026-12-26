@@ -126,7 +126,7 @@ scanning, and assessment/approval boundaries.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Repository and tooling | **Done** | Vite 8 + CRXJS, strict TS, Vitest; `npm audit` clean; [ADR 0001](adr/0001-build-tooling.md) |
+| Repository and tooling | **Done** | Vite 8 + CRXJS, strict TS, Vitest; `npm audit --omit=dev` clean; [ADR 0001](adr/0001-build-tooling.md) |
 | Documentation and ADRs | **Done** | `docs/`, three ADRs, `AGENTS.md`, `CLAUDE.md` |
 | Design-system foundation | **Done** | `src/ui/tokens.css`; WCAG AA enforced by `tokens.contrast.test.ts` |
 | Local persistence + migrations | **Done** | `src/core/storage`; migration replay, corrupted-row recovery tested |

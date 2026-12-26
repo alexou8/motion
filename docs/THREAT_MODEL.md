@@ -327,10 +327,12 @@ the workflow persists and resumes only once the outcome is known. — *Planned*
 
 Runtime dependencies are React, Zod, clsx, tailwind-merge, fflate and PDF.js,
 including their bundled runtime components. The lockfile is
-committed, `npm audit` reports zero vulnerabilities, and no remote code is
-loaded at runtime, so a compromised *build* dependency cannot reach users
-without a rebuild and reload. — *Partially mitigated*; automated dependency
-review is *Planned*.
+committed, `npm audit --omit=dev` reports zero vulnerabilities, and no remote
+code is loaded at runtime, so a compromised *build* dependency cannot reach
+users without a rebuild and reload. CI fails when that audit lists a high or
+critical advisory. It runs with the build, so an advisory published later shows
+only at the next run. Build and test tools are not covered, and some have open
+advisories. — *Partially mitigated*; automated dependency review is *Planned*.
 
 ## T12 — Attaching data to the wrong course after re-extraction
 
