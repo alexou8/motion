@@ -14,10 +14,13 @@ function isLinkOrButton(element: Element): boolean {
     || (element instanceof HTMLInputElement && ['submit', 'image', 'button', 'reset'].includes(element.type));
 }
 
-/** The link or button around an element that a click on it would also press, or null. */
+/** Another link or button that a click on an element would also press, or null. */
 export function controlAround(element: Element): Element | null {
   // Motion follows a link by its address, without a click to travel anywhere.
-  if (element.tagName.toLowerCase() === 'a') return null;
+  if (['a', 'area'].includes(element.tagName.toLowerCase())) return null;
+  // A label presses its control without anything around it.
+  const own = element instanceof HTMLLabelElement ? element.control : null;
+  if (own && isLinkOrButton(own)) return own;
   for (let around = composedParent(element); around; around = composedParent(around)) {
     if (isLinkOrButton(around)) return around;
     const named = around instanceof HTMLLabelElement ? around.control : null;

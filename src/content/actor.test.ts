@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { classifyElementConsequence } from '@/core/policy';
 
 describe('content actor', () => {
   beforeEach(() => {
@@ -729,6 +730,23 @@ describe('content actor', () => {
         document.removeEventListener('submit', submitted);
       });
 
+      it('is neither offered, asked about nor pressed when it is itself the label of a submit button', async () => {
+        document.body.innerHTML = PAGE.replace('<textarea', '<label role="button">Continue</label><textarea')
+          .replace('name="send"', 'name="send" id="send" value="final" formaction="/d2l/lms/dropbox/user/final.d2l?db=2"');
+        const submitted = vi.fn((event: Event) => event.preventDefault());
+        document.addEventListener('submit', submitted);
+        const label = document.querySelector('label')!;
+        const { act, buildSnapshot, reviewTarget } = await loadActor();
+        const { snapshotId, elements } = buildSnapshot();
+        const { handle } = elements.find(({ tag }) => tag === 'label')!;
+        label.htmlFor = 'send';
+        expect(reviewTarget(snapshotId, handle, 'click')).toMatchObject({ ok: false, message: expect.stringMatching(/another button/) });
+        expect(act({ type: 'click', snapshotId, handle }, { consequentialCapability: true })).toMatchObject({ ok: false, error: 'refused-consequential' });
+        expect(buildSnapshot().elements.map(({ tag }) => tag)).toEqual(['textarea', 'button', 'a']);
+        expect(submitted).not.toHaveBeenCalled();
+        document.removeEventListener('submit', submitted);
+      });
+
       it('leaves a box inside its own label alone', async () => {
         document.body.innerHTML = '<label>Agree <input type="checkbox" name="agree"></label>';
         const { act, buildSnapshot } = await loadActor();
@@ -753,6 +771,50 @@ describe('content actor', () => {
         await expect(approvedClick(search(fields, method))).rejects.toThrow(/different item/);
       });
 
+      describe('and pressed without asking', () => {
+        async function press(html: string) {
+          document.body.innerHTML = html;
+          const submitted = vi.fn((event: Event) => event.preventDefault());
+          document.addEventListener('submit', submitted);
+          const { act, buildSnapshot } = await loadActor();
+          const { snapshotId, elements } = buildSnapshot();
+          const control = elements.at(-1)!;
+          const result = act({ type: 'click', snapshotId, handle: control.handle });
+          document.removeEventListener('submit', submitted);
+          return { result, submitted, control };
+        }
+
+        it.each([
+          ['opens another item', '<input type="hidden" name="db" value="12">', /different item/],
+          ['starts a quiz attempt', '', /attempt/i, 'formaction="/d2l/lms/quizzing/user/attempt/201"'],
+          ['runs a script', '', /secure web address/, 'formaction="javascript:void 0"'],
+          ['leaves the site', '', /current LMS|other site/, 'formaction="https://elsewhere.example/search"'],
+          ['signs the student out', '', /sign-out/, 'formaction="/d2l/logout"'],
+        ])('is refused when it %s', async (_what, fields, message, button = '') => {
+          const { result, submitted } = await press(search(fields).replace('<button type="submit"', `<button ${button}`));
+          expect(submitted).not.toHaveBeenCalled();
+          expect(result).toMatchObject({ ok: false, message: expect.stringMatching(message) });
+        });
+
+        it('is pressed when it stays on this item', async () => {
+          const { result, submitted } = await press(search('<input type="hidden" name="db" value="11">'));
+          expect(result).toMatchObject({ ok: true });
+          expect(submitted).toHaveBeenCalledTimes(1);
+        });
+
+        it('is described to the worker as the submit button it is', async () => {
+          const { control } = await press(search('').replace(' type="submit"', ''));
+          expect(control).toMatchObject({ tag: 'button', type: 'submit', formMethod: 'get' });
+          expect(classifyElementConsequence(control)).not.toBe('click-element');
+        });
+      });
+
+      it('is refused when it would start a quiz attempt, whether its address is sent or posted', async () => {
+        const attempt = '/d2l/lms/quizzing/user/attempt/201';
+        await expect(approvedClick(search('').replace(/action="[^"]*"/, `action="${attempt}"`))).rejects.toThrow(/attempt/i);
+        await expect(approvedClick(search('', 'method="post"').replace(/action="[^"]*"/, `action="${attempt}"`))).rejects.toThrow(/attempt/i);
+      });
+
       it('is refused when it runs a script instead', async () => {
         await expect(approvedClick(search('').replace(/action="[^"]*"/, 'action="javascript:void 0"'))).rejects.toThrow(/secure web address/);
       });
@@ -764,6 +826,35 @@ describe('content actor', () => {
         expect(review).toMatchObject({ ok: true, sends: [{ name: 'db', kind: 'hidden' }, { name: 'page', kind: 'hidden' }] });
         expect(JSON.stringify(review)).not.toContain('secret');
       });
+    });
+
+    it.each([
+      ['a hidden part of a visible editor', '<div contenteditable="true" aria-label="Reply">My reply <span hidden>hidden-secret</span></div>'],
+      ['an undisplayed part of a visible editor', '<div contenteditable="true" aria-label="Reply">My reply <b><i style="display: none">hidden-secret</i></b></div>'],
+      ['an invisible part of a visible editor', '<div contenteditable="true" aria-label="Reply">My reply <span style="visibility: hidden">hidden-secret</span></div>'],
+      ['a see-through part of a visible editor', '<div contenteditable="true" aria-label="Reply">My reply <span style="opacity: 0">hidden-secret</span></div>'],
+      ['a field inside a visible editor', '<div contenteditable="true" aria-label="Reply">My reply <textarea hidden>hidden-secret</textarea></div>'],
+    ])('shows an editor without %s, and says something was left out', async (_what, editor) => {
+      const { actor, snapshot, handle } = await approvedClick(PAGE.replace('<textarea', `${editor}<textarea`));
+      const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+      expect(JSON.stringify(review)).not.toContain('hidden-secret');
+      expect(review).toMatchObject({ ok: true, sends: expect.arrayContaining([
+        { name: 'Reply', kind: 'editor', value: 'My reply', length: 8 },
+        { name: 'Reply', kind: 'hidden', value: '' },
+      ]) });
+    });
+
+    it('shows an editor in a frame without its hidden parts', async () => {
+      const { actor, snapshot, handle } = await approvedClick(PAGE.replace('<textarea', '<iframe title="Reply"></iframe><textarea'));
+      const inner = (document.querySelector('iframe') as HTMLIFrameElement).contentDocument!;
+      inner.body.setAttribute('contenteditable', 'true');
+      inner.body.innerHTML = 'My reply <span hidden>hidden-secret</span><p style="display: none">hidden-secret</p>';
+      const review = actor.reviewTarget(snapshot.snapshotId, handle, 'click');
+      expect(JSON.stringify(review)).not.toContain('hidden-secret');
+      expect(review).toMatchObject({ ok: true, sends: expect.arrayContaining([
+        { name: 'Reply', kind: 'editor', value: 'My reply', length: 8 },
+        { name: 'Reply', kind: 'hidden', value: '' },
+      ]) });
     });
 
     it.each([
