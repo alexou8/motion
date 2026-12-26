@@ -1,5 +1,7 @@
 import type { CourseTask } from '../domain';
+import { reconcileDeadline, type VerdictOptions } from '../deadlines';
 import { belongsInDeadlines, isUndatedMaterial } from './coursework';
+import { deadlineNeedsAnswer } from './explainDeadline';
 
 export interface DeadlineBuckets {
   today: CourseTask[];
@@ -16,15 +18,18 @@ function calendarDay(date: Date, formatter: Intl.DateTimeFormat): number {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function taskNeedsReview(task: CourseTask): boolean {
+/**
+ * Whether a date is in question, by everything on record about it. The lists,
+ * counts and badges all ask here, so none can call a date uncertain that the
+ * sources agree on, or certain when they do not.
+ */
+export function taskNeedsReview(task: CourseTask, options: VerdictOptions): boolean {
   if (isUndatedMaterial(task)) return false;
-  if (task.dueConflict) return true;
-  const { due } = task;
-  if (due.iso === null) return true;
-  if (due.confidence === 'medium' || due.confidence === 'low') return true;
-  if (due.timeAssumed) return true;
-  if (due.zoneEvidence === 'assumed-local') return true;
-  return false;
+  // Rows from before readings were kept hold a disagreement only in this field.
+  if (!task.deadlineReadings && task.dueConflict) return true;
+  const verdict = reconcileDeadline(task, options);
+  if (verdict.state === 'conflict' && deadlineNeedsAnswer(verdict, options.now, options.timeZone)) return true;
+  return verdict.due.iso === null || verdict.doubts.length > 0;
 }
 
 /**
@@ -47,7 +52,7 @@ export function deadlineBuckets(tasks: CourseTask[], now: Date, timeZone: string
   for (const task of tasks) {
     if (!belongsInDeadlines(task, now, timeZone)) continue;
 
-    if (taskNeedsReview(task)) {
+    if (taskNeedsReview(task, { now, timeZone })) {
       buckets.needsReview.push(task);
       continue;
     }

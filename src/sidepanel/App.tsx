@@ -242,7 +242,7 @@ export function App({ bridge, now: fixedNow, className }: AppProps) {
                 now={now}
               />
             ) : view === 'coursework' ? (
-              <CourseworkView state={state} send={send} />
+              <CourseworkView state={state} now={now} send={send} />
             ) : view === 'library' ? (
               <LibraryView state={state} bridge={bridge} />
             ) : (

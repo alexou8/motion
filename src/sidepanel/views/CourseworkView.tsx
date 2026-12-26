@@ -42,29 +42,31 @@ const INITIAL_FILTERS: CourseworkFilters = {
 };
 const PAGE_SIZE = 40;
 
-function taskState(task: CourseTask): MarkerState {
+function taskState(task: CourseTask, needsReview: boolean): MarkerState {
   if (!isActiveTask(task)) return 'done';
-  if (taskNeedsReview(task)) return 'blocked';
+  if (needsReview) return 'blocked';
   return task.status === 'in-progress' ? 'active' : 'pending';
 }
 
-function DueLabel({ task }: { task: CourseTask }) {
+function DueLabel({ task, needsReview }: { task: CourseTask; needsReview: boolean }) {
   if (isUndatedMaterial(task)) return <span>No deadline</span>;
   if (!task.due.iso) return <span className="text-attention">Date needs review</span>;
   const label = dueDateLabel(task.due, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   return (
     <span>
       Due <time dateTime={task.due.iso}>{label}</time>
-      {taskNeedsReview(task) ? ' · Date needs review' : ''}
+      {needsReview ? ' · Date needs review' : ''}
     </span>
   );
 }
 
 export function CourseworkView({
   state,
+  now = new Date(),
   send,
 }: {
   state: PanelState;
+  now?: Date;
   send: (command: MotionCommand) => void | Promise<boolean>;
 }) {
   const [filters, setFilters] = useState<CourseworkFilters>(INITIAL_FILTERS);
@@ -76,6 +78,8 @@ export function CourseworkView({
   const courseNames = new Map(courses.map((course) => [course.id, course.code ?? course.name]));
   const tasks = state.tasks.filter((task) => !task.archived && task.status !== 'archived');
   const active = tasks.filter(isActiveTask);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const inReview = new Set(tasks.filter((task) => taskNeedsReview(task, { now, timeZone })).map((task) => task.id));
   const results = filterCoursework(tasks, courses, filters);
   // Search stays in view, so only what the Filters button hides is counted on it.
   const hiddenFilters = (['courseId', 'kind', 'status'] as const).filter(
@@ -112,7 +116,7 @@ export function CourseworkView({
         </div>
         <div>
           <dt>Date needs review</dt>
-          <dd>{active.filter(taskNeedsReview).length}</dd>
+          <dd>{active.filter((task) => inReview.has(task.id)).length}</dd>
         </div>
         <div>
           <dt>Materials</dt>
@@ -236,7 +240,7 @@ export function CourseworkView({
               {results.slice(0, limit).map((task) => (
                 <TrackItem
                   key={task.id}
-                  state={taskState(task)}
+                  state={taskState(task, inReview.has(task.id))}
                   markerLabel={STATUS_LABELS[task.status]}
                   title={task.title}
                 >
@@ -246,14 +250,14 @@ export function CourseworkView({
                     <span>{STATUS_LABELS[task.status]}</span>
                   </p>
                   <p className="mt-1 text-sm text-ink-muted">
-                    <DueLabel task={task} />
+                    <DueLabel task={task} needsReview={inReview.has(task.id)} />
                   </p>
                   {task.dueConflict ? (
                     <p className="mt-1 text-xs text-attention">
                       The Brightspace date differs from your correction. Check the source before planning.
                     </p>
                   ) : null}
-                  {taskNeedsReview(task) && task.due.raw ? (
+                  {inReview.has(task.id) && task.due.raw ? (
                     <p className="mt-1 text-xs text-attention break-words">
                       Source text: {task.due.raw}
                     </p>

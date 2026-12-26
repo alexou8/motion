@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CourseTask, DueDate } from '../domain';
+import { applyReadings, type NewReading } from '../deadlines';
 import { deadlineBuckets } from './deadlines';
 
 const TZ = 'America/Toronto';
@@ -141,6 +142,30 @@ describe('deadlineBuckets', () => {
       ['t-low', 't-null', 't-time-assumed', 't-zone-assumed'].sort(),
     );
     expect(buckets.upcoming).toHaveLength(0);
+  });
+
+  describe('follows what the sources together say', () => {
+    const said = (channel: 'assignment-page' | 'calendar', iso: string, zoneEvidence: DueDate['zoneEvidence'] = 'assumed-local'): NewReading => ({
+      source: channel, channel, role: 'due', standing: 'observed', provenance: task('p').provenance,
+      due: due({ iso, raw: 'Due Mar 15, 2026 8:00 AM', zoneEvidence, lastObservedAt: NOW.toISOString() }),
+    });
+    const heard = (...readings: NewReading[]) => applyReadings(task('t', { deadlineReadings: [] }), readings, { now: NOW, timeZone: TZ });
+    const MAR_15 = '2026-03-15T12:00:00.000Z';
+
+    it('two that give the same time need no review, one alone does', () => {
+      const both = deadlineBuckets([heard(said('assignment-page', MAR_15), said('calendar', MAR_15))], NOW, TZ);
+      expect(both.needsReview).toEqual([]);
+      expect(both.upcoming).toHaveLength(1);
+      expect(deadlineBuckets([heard(said('calendar', MAR_15))], NOW, TZ).needsReview).toHaveLength(1);
+    });
+
+    it('two that disagree need review, however sure each one is, until long after both have passed', () => {
+      const split = heard(said('assignment-page', MAR_15, 'explicit'), said('calendar', '2026-03-13T12:00:00.000Z', 'explicit'));
+      expect(deadlineBuckets([split], NOW, TZ).needsReview).toHaveLength(1);
+      const later = deadlineBuckets([split], new Date('2026-03-30T12:00:00.000Z'), TZ);
+      expect(later.needsReview).toEqual([]);
+      expect(later.overdue).toHaveLength(1);
+    });
   });
 
   it('a confirmed correction with explicit zone/time is never needs-review', () => {

@@ -20,8 +20,8 @@ import {
   type MarkerState,
 } from '../../ui/components';
 import type { MotionCommand } from '../bridge';
-import { reconcileDeadline } from '../../core/deadlines';
-import { dateCitation, type DateCitation } from '../../core/view/explainDeadline';
+import { reconcileDeadline, type DeadlineVerdict } from '../../core/deadlines';
+import { CAVEAT_TEXT, dateCitation, type DateCitation } from '../../core/view/explainDeadline';
 import { DeadlineEvidence, DeadlineReview } from './DeadlineReview';
 import {
   IdleView,
@@ -103,12 +103,13 @@ function taskMarker(
   return task.status === 'in-progress' ? 'active' : 'pending';
 }
 
-function needsReviewReason(task: CourseTask): string {
+function needsReviewReason(task: CourseTask, { state, doubts }: DeadlineVerdict): string {
   if (task.due.iso === null) return "Motion could not parse a date from this page's text.";
+  if (state === 'conflict') return 'Its sources give different dates.';
   if (task.due.timeAssumed) return 'A time was assumed; the page only stated a date.';
   if (task.due.zoneEvidence === 'assumed-local')
     return 'The page did not state a time zone, so Motion assumed yours.';
-  return 'Motion is not confident in this date.';
+  return doubts[0] ? CAVEAT_TEXT[doubts[0]] : 'Motion is not confident in this date.';
 }
 
 const CONFIDENCE_LABELS: Record<CourseTask['due']['confidence'], string> = {
@@ -118,17 +119,20 @@ const CONFIDENCE_LABELS: Record<CourseTask['due']['confidence'], string> = {
   low: 'Low',
 };
 
-function confidenceReason(due: CourseTask['due']): string {
+function confidenceReason(due: CourseTask['due'], needsReview: boolean): string {
   if (due.confidence === 'confirmed') return 'you set or checked this date';
   if (due.iso === null) return 'no date could be parsed';
   if (due.timeAssumed) return 'the page gave no time';
-  if (due.zoneEvidence === 'assumed-local') return 'the page gave no time zone';
+  if (due.zoneEvidence === 'assumed-local')
+    return needsReview ? 'the page gave no time zone' : 'more than one source gives this time';
   if (due.confidence === 'high') return 'the page stated the date, time and zone';
   return 'the wording was ambiguous';
 }
 
 /** The receipt behind a date: what the page said, and how sure the parser was. */
-function DateReceipt({ task, citation, now, send }: { task: CourseTask; citation: DateCitation; now: Date; send: Send }) {
+function DateReceipt({ task, citation, needsReview, now, send }: {
+  task: CourseTask; citation: DateCitation; needsReview: boolean; now: Date; send: Send;
+}) {
   const [open, setOpen] = useState(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const { due } = task;
@@ -143,8 +147,8 @@ function DateReceipt({ task, citation, now, send }: { task: CourseTask; citation
         <dt>Confidence</dt>
         <dd className="text-ink text-pretty">
           {CONFIDENCE_LABELS[due.confidence]}
-          {due.confidence === 'high' && taskNeedsReview(task) ? ', but ' : ': '}
-          {confidenceReason(due)}
+          {due.confidence === 'high' && needsReview ? ', but ' : ': '}
+          {confidenceReason(due, needsReview)}
         </dd>
         <dt>{citation.own ? 'Set' : 'Read'}</dt>
         <dd className="break-words text-ink">
@@ -181,8 +185,9 @@ function DeadlineItem({
   const movedFrom = task.dueHistory.at(-1);
   const dueConflict = task.dueConflict;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const needsReview = bucket === 'needsReview' || taskNeedsReview(task);
-  const citation = dateCitation(task, reconcileDeadline(task, { now, timeZone }));
+  const needsReview = bucket === 'needsReview' || taskNeedsReview(task, { now, timeZone });
+  const verdict = reconcileDeadline(task, { now, timeZone });
+  const citation = dateCitation(task, verdict);
   const dateLabel = dueDateLabel(task.due, timeZone);
   const previousLabel = movedFrom
     ? dueDateLabel({ iso: movedFrom.iso, timeAssumed: true }, timeZone)
@@ -223,7 +228,7 @@ function DeadlineItem({
       ) : null}
       {needsReview ? (
         <>
-          <p className="mt-1 text-xs text-attention text-pretty">{needsReviewReason(task)}</p>
+          <p className="mt-1 text-xs text-attention text-pretty">{needsReviewReason(task, verdict)}</p>
           {citation.quote ? (
             <p className="mt-1 text-xs text-attention text-pretty">Source text: {citation.quote}</p>
           ) : null}
@@ -236,7 +241,7 @@ function DeadlineItem({
         pageTitle={citation.provenance.pageTitle}
         quote={citation.quote}
       />
-      <DateReceipt task={task} citation={citation} now={now} send={send} />
+      <DateReceipt task={task} citation={citation} needsReview={needsReview} now={now} send={send} />
     </TrackItem>
   );
 }
@@ -406,7 +411,7 @@ function DeadlineSections({ state, now, send }: { state: PanelState; now: Date; 
     },
   ].filter((section) => section.tasks.length > 0);
   const weeks = groupByWeek(
-    visibleTasks.filter((task) => !taskNeedsReview(task)),
+    visibleTasks.filter((task) => !taskNeedsReview(task, { now, timeZone })),
     now,
     timeZone,
   );

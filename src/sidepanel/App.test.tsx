@@ -441,6 +441,26 @@ describe('Home', () => {
     expect(screen.getByText('Synthetic final project')).toBeInTheDocument();
   });
 
+  it('counts and marks a date by what its sources say together, in both views', async () => {
+    const user = userEvent.setup();
+    const due = { iso: '2026-09-18T16:00:00.000Z', raw: 'Due Sep 18, 2026 12:00 PM', zoneEvidence: 'assumed-local' as const, timeAssumed: false, confidence: 'high' as const, lastObservedAt: NOW.toISOString() };
+    const row = (id: string, ...sources: ('assignment-page' | 'calendar')[]) => applyReadings(
+      { ...task, id, title: `Synthetic ${id}`, due: { ...task.due, iso: null, raw: '' }, deadlineReadings: [] },
+      sources.map((source) => ({ source, channel: source, role: 'due' as const, standing: 'observed' as const, due, provenance: task.provenance })),
+      { now: NOW, timeZone: 'America/Toronto' },
+    );
+    const { container } = render(<App bridge={bridgeFor(state({ tasks: [row('agreed', 'assignment-page', 'calendar'), row('alone', 'calendar')] }))} now={NOW} />);
+    const items = () => [...container.querySelectorAll('li')].filter((item) => item.textContent?.includes('Synthetic '));
+    const marked = (name: string) => items().find((item) => item.textContent?.includes(name))?.textContent ?? '';
+    expect(marked('Synthetic agreed')).not.toMatch(/needs review/i);
+    expect(marked('Synthetic alone')).toMatch(/needs review/i);
+
+    await user.click(screen.getByRole('button', { name: /Coursework/ }));
+    expect(screen.getByText('Date needs review', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1');
+    expect(marked('Synthetic agreed')).not.toMatch(/needs review/i);
+    expect(marked('Synthetic alone')).toMatch(/needs review/i);
+  });
+
   it('keeps uncertain dates in Needs review when switching to Week', async () => {
     const user = userEvent.setup();
     render(<App bridge={bridgeFor(state({ tasks: [task] }))} now={NOW} />);
