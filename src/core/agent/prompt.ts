@@ -1,3 +1,4 @@
+import { canonicalUrl } from '../adapters/dom';
 import { MAX_PROMPT_CHARS } from '../ai/budget';
 import { buildLayeredPrompt, type UntrustedItem } from '../ai/prompt';
 import { composeDraftPrompt, buildPrompt as buildComposePrompt, type ComposeInput } from '../assist/compose';
@@ -105,7 +106,7 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
 
   if (input.pageContent) {
     items.push({
-      label: `page: ${input.pageContent.title || input.pageContent.url}`,
+      label: `page: ${input.pageContent.title || canonicalUrl(input.pageContent.url)}`,
       text: truncate(input.pageContent.text, MAX_PAGE_CONTENT_CHARS),
     });
   }

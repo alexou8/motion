@@ -58,7 +58,57 @@ function pageSide() {
     (field) => { field.style.cssText = 'position:absolute;left:-9999px'; },
     (field) => { field.style.cssText = 'position:absolute;width:1px;height:1px;padding:0;border:0;clip:rect(0 0 0 0)'; },
     (field) => { const closed = document.createElement('details'); field.replaceWith(closed); closed.append(field); },
+    (field) => { field.style.cssText = 'position:fixed;left:150vw;top:0'; },
+    (field) => { field.style.cssText = 'position:fixed;top:150vh;left:0'; },
+    (field) => { field.style.cssText = 'position:absolute;top:-9999px'; },
+    (field) => { field.style.transform = 'translateX(-200vw)'; },
+    (field) => { field.style.opacity = '0.01'; },
+    (field) => { field.style.clipPath = 'inset(100%)'; },
+    (field) => { field.style.color = 'transparent'; },
+    (field) => { field.style.fontSize = '0'; field.style.width = '200px'; field.style.height = '30px'; },
+    (field) => { field.style.setProperty('-webkit-text-security', 'disc'); },
+    (field) => { field.style.textIndent = '-9999px'; },
+    (field) => around(field, 'position:relative;overflow:hidden;width:300px;height:40px').firstChild.before(spacer('200px')),
+    (field) => { around(field, 'position:relative;overflow:hidden;width:300px;height:40px'); field.style.cssText = 'position:absolute;left:400px'; },
+    (field) => { around(field, 'position:relative;overflow:auto;width:300px;height:40px'); field.style.cssText = 'position:absolute;left:-400px'; },
+    (field) => { around(field, 'clip-path:circle(0)'); },
+    (field) => { around(field, 'filter:opacity(0)'); },
+    (field) => { around(field, 'height:0;overflow:hidden'); },
   ];
+  /** Ways a page places a field that the student can still get to. */
+  const inReach = [
+    (field) => around(field, 'overflow:auto;width:300px;height:60px').firstChild.before(spacer('900px')),
+    (field) => { around(around(field, 'width:2000px;padding-left:1500px'), 'overflow-x:scroll;width:300px'); },
+    (field) => around(field, '').firstChild.before(spacer('4000px')),
+    (field) => { field.style.cssText = 'position:fixed;right:0;bottom:0'; },
+    (field) => { around(field, 'position:fixed;inset:20px;overflow:auto').firstChild.before(spacer('3000px')); },
+    (field) => { around(around(field, 'overflow:hidden;height:1px'), 'position:relative;height:40px'); field.style.cssText = 'position:absolute;top:0;left:0'; },
+    (field) => { around(field, 'transform:translateX(20px);overflow:hidden;padding:4px'); },
+  ];
+  const spacer = (height) => { const block = document.createElement('div'); block.style.height = height; return block; };
+  const around = (field, style) => { const box = document.createElement('div'); box.style.cssText = style; field.replaceWith(box); box.append(field); return box; };
+  /** An editor whose text the student can read, with parts they cannot. */
+  const editor = (index) => {
+    const parts = [
+      '<span hidden>secret-a</span>', '<i style="display:none">secret-b</i>', '<span style="visibility:hidden">secret-c</span>',
+      '<span style="opacity:0">secret-d</span>', '<span style="font-size:0">secret-e</span>', '<span style="color:transparent">secret-f</span>',
+      '<span style="position:absolute;left:-9999px">secret-g</span>', '<span style="position:fixed;left:150vw">secret-h</span>',
+      '<div style="height:0;overflow:hidden">secret-i</div>', '<textarea>secret-j</textarea>', '<details><summary></summary>secret-k</details>',
+      '<div style="height:20px;overflow:hidden"><br><br>secret-l</div>', '<!-- secret-m --><style>.secret-n {}</style>',
+    ];
+    const markup = `answer-editor-${index} <b>as</b> written, ${pick(parts)}${pick(parts)}<p>and a second line</p>`;
+    let body = document.createElement('div');
+    if (chance(0.5)) {
+      form().append(body);
+    } else {
+      const frame = document.createElement('iframe');
+      form().append(frame);
+      body = frame.contentDocument.body;
+    }
+    body.setAttribute('contenteditable', 'true');
+    body.innerHTML = markup;
+    window.editorText = `answer-editor-${index} as written, and a second line`;
+  };
   // Names repeat on purpose, across visible, hidden and submit controls.
   const names = ['answer', 'note', 'send', 'action'];
   const handlers = {
@@ -110,8 +160,10 @@ function pageSide() {
           field.value = `secret-${index}`;
           field.dataset.outOfSight = '';
           pick(outOfSight)(field);
-        }
+        } else if (chance(0.15) && ['text', 'textarea'].includes(type)) pick(inReach)(field);
       }
+      window.editorText = null;
+      if (chance(0.3)) editor(count);
       // A form sent in the address opens whatever item its fields name.
       if (chance(0.3)) {
         form().setAttribute('method', pick(['get', 'GET', 'unknown']));
@@ -135,10 +187,10 @@ function pageSide() {
     },
     answers: () => [...document.querySelectorAll('#work input:not([type=hidden]):not([type=password]), #work textarea')]
       // An answer the page replaces as it sends is not what the student sees, so it is not shown as one.
-      .filter((f) => !(installed === 'rewrite' && f.name === 'answer') && !f.disabled && !('outOfSight' in f.dataset) && (f.type !== 'checkbox' || f.checked)
+      .filter((f) => !(installed === 'rewrite' && f.name === 'answer') && !f.disabled && !f.closest('[contenteditable]') && !('outOfSight' in f.dataset) && (f.type !== 'checkbox' || f.checked)
         && ![...document.querySelectorAll('#work input')].some((other) => other.name === f.name && ['hidden', 'password'].includes(other.type))
         && ![...document.querySelectorAll('[data-out-of-sight]')].some((other) => other.name === f.name))
-      .map((f) => f.value.replace(/\s+/g, ' ')),
+      .map((f) => f.value.replace(/\s+/g, ' ')).concat(window.editorText ?? []),
     mutate() {
       const done = [];
       for (let left = Math.floor(next() * 4); left > 0; left -= 1) {

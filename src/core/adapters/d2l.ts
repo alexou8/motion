@@ -23,7 +23,6 @@ import {
   firstMatch,
   normalizedText,
   openShadowMatches,
-  courseText,
   isStudentText,
   readablePageText,
 } from './dom';
@@ -785,7 +784,7 @@ export function d2lDocumentResources(input: AdapterInput): PageContent['resource
   const seen = new Set<string>();
   for (const element of openShadowMatches(input.document, 'a[href], d2l-link[href], iframe[src], embed[src], object[data]')) {
     const raw = element.getAttribute('href') ?? element.getAttribute('src') ?? element.getAttribute('data');
-    if (!raw) continue;
+    if (!raw || isStudentText(element)) continue;
     const label = element.getAttribute('download')?.trim() || element.getAttribute('aria-label')?.trim()
       || element.getAttribute('title')?.trim() || elementLabelText(element);
     const type = element.getAttribute('type');
@@ -987,7 +986,7 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     const pageType = detection?.pageType ?? 'unsupported';
     const readable = readablePageText(input.document);
     const headings = Array.from(input.document.querySelectorAll('main h1, main h2, main h3, [role="main"] h1, [role="main"] h2, [role="main"] h3, .d2l-page-main h1, .d2l-page-main h2, .d2l-page-main h3'))
-      .map(courseText)
+      .map(normalizedText)
       .filter(Boolean)
       .slice(0, 100);
     const links: { href: string; label: string }[] = [];
@@ -1051,7 +1050,7 @@ function instructionBlocksFor(
     // Skip a container that only wraps other blocks; its text would duplicate
     // the children and swamp the checklist.
     if (element.querySelector(selector)) continue;
-    const text = courseText(element);
+    const text = normalizedText(element);
     if (!text) continue;
 
     const tag = element.tagName.toLowerCase();

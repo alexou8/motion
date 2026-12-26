@@ -1,3 +1,4 @@
+import { canonicalUrl } from '../adapters/dom';
 import type { UntrustedItem } from '../ai/prompt';
 import type { Note } from '../domain';
 import type { AgentSession } from '../session';
@@ -49,7 +50,7 @@ export function buildStepContext(
     if (remaining <= 0) break;
     const text = take(source.excerpt, remaining);
     context.push({
-      label: `source: ${source.title || source.url} (${source.provenance || source.url})`,
+      label: `source: ${source.title || canonicalUrl(source.url)} (${canonicalUrl(source.provenance || source.url)})`,
       text,
     });
     remaining -= text.length;

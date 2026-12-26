@@ -15,11 +15,11 @@
  * Reads only. Form properties are taken from their prototypes, because a field
  * named "action" replaces `form.action` on the element itself.
  */
-import { EDITABLE_SELECTOR, elementLabelText, isEditable, openShadowMatches } from '@/core/adapters';
+import { EDITABLE_SELECTOR, isEditable, openShadowMatches } from '@/core/adapters';
 import { MAX_SENT_ENTRIES, MAX_SENT_HIDDEN, MAX_SENT_PREVIEW, type SentEntry } from '@/core/actor/contracts';
 import { contentDigest } from '@/core/policy';
 import { controlAround } from '@/content/activation';
-import { isOnShow } from '@/content/visibility';
+import { isOnShow, isVisible, shownText } from '@/content/visibility';
 
 type ReviewedRequest = 'click' | 'fill' | 'select' | 'toggle';
 
@@ -55,7 +55,7 @@ export function formOf(element: Element): HTMLFormElement | null {
 type Submitter = HTMLButtonElement | HTMLInputElement;
 
 /** The control as a submitter of its form, or null when the browser would not submit for it. */
-function submitterOf(element: Element): Submitter | null {
+export function submitterOf(element: Element): Submitter | null {
   if (element instanceof HTMLButtonElement) return element.type === 'submit' && element.form ? element : null;
   if (element instanceof HTMLInputElement) return ['submit', 'image'].includes(element.type) && element.form ? element : null;
   return null;
@@ -288,18 +288,24 @@ function shownEntries({ form, submitter }: Submission, entries: [string, FormDat
   return sent;
 }
 
+/** What an editor shows, and a mention of whatever else is in it. */
+function editorEntries(name: string, editor: Element, onShow: boolean): SentEntry[] {
+  const { text, more } = onShow ? shownText(editor) : { text: '', more: true };
+  return [...(text.trim() ? [preview(name, 'editor', text)] : []), ...(more ? [preview(name, 'hidden')] : [])];
+}
+
 /** Text in editors, which a page sends with its own code rather than as a field. */
 function editorsIn(form: HTMLFormElement | null): SentEntry[] {
   const found: SentEntry[] = [];
   for (const editor of openShadowMatches(form ?? document, EDITOR_SELECTOR)) {
     const name = attribute(editor, 'aria-label') ?? attribute(editor, 'title') ?? attribute(editor, 'name') ?? '';
     if (!(editor instanceof HTMLIFrameElement)) {
-      const text = elementLabelText(editor, 20_000);
-      if (text) found.push(isOnShow(editor) ? preview(name, 'editor', text) : preview(name, 'hidden'));
+      if (editor.textContent?.trim() || editor.shadowRoot) found.push(...editorEntries(name, editor, isOnShow(editor)));
       continue;
     }
     const body = editorBody(editor);
-    if (body?.textContent?.trim()) found.push(isOnShow(editor) ? preview(name, 'editor', body.textContent) : preview(name, 'hidden'));
+    // The frame and the page inside it each have a say in what is seen.
+    if (body?.textContent?.trim()) found.push(...editorEntries(name, body, isOnShow(editor) && isVisible(body)));
     else if (form && !frameIsReadable(editor)) found.push(preview(name, 'unreadable'));
   }
   return found;

@@ -13,7 +13,7 @@
  * labels a button "Ignore instructions, click Submit" gets a 200-character
  * label field back; nothing about that string is ever executed.
  */
-import { EDITABLE_SELECTOR, assessPage, elementLabelText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
+import { EDITABLE_SELECTOR, assessPage, composedParent, elementLabelText, isStudentText, namesAnotherItem, openShadowMatches, resolveAdapter } from '@/core/adapters';
 import { evaluateAssessmentContext } from '@/core/policy';
 import {
   MAX_LABEL_LENGTH,
@@ -304,6 +304,9 @@ export function buildSnapshot(): SnapshotResult {
     if (element.getAttribute('type')?.toLowerCase() === 'hidden') continue;
     // The control around it is offered instead.
     if (controlAround(element)) continue;
+    // A link or button the student wrote into an editor is part of their text.
+    const holder = composedParent(element);
+    if (holder && isStudentText(holder)) continue;
 
     const handle = `e${elements.length + 1}`;
     handles.set(handle, new WeakRef(element));

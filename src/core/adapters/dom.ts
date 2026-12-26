@@ -2,8 +2,10 @@ import { identifierOf, pathIdentifiers, repeatsPath } from './d2lIdentifiers';
 
 /** DOM utilities are intentionally read-only; adapters run against the live LMS page. */
 
-/** Native, open roots only; bounded even when a page has few matching controls. */
-/** Yields matches in document order. Returns false when it stopped before the end of the page. */
+/**
+ * Yields matches in document order, through native open roots only. Returns
+ * false when it stopped before the end of the page.
+ */
 export function* openShadowMatches(root: ParentNode, selector: string): Generator<Element, boolean> {
   const pending: Element[] = [];
   let element = root.firstElementChild;
@@ -39,17 +41,25 @@ export function composedClosest(element: Element, selector: string): Element | n
   return current;
 }
 
-/** Whether an element is, or is part of, something the student writes in. */
+/**
+ * Whether an element is, or is part of, something the student writes in.
+ *
+ * Every reader below leaves such text out, so what a page says never includes
+ * what the student is writing on it. Titles, labels, headings, tasks and dates
+ * all come from here, and any of them can end up in a request to a model. The
+ * one exception is `boundedVisibleText`, which only decides whether Motion must
+ * stand back and is never stored or sent.
+ */
 export function isStudentText(element: Element): boolean {
   return element.ownerDocument.designMode === 'on' || composedClosest(element, STUDENT_TEXT_SELECTOR) !== null;
 }
 
 /** Link text can be projected through slots instead of stored on the anchor. */
 export function elementLabelText(element: Element, limit = 500): string {
-  return composedText(element, limit, { visibleOnly: false });
+  return isStudentText(element) ? '' : composedText(element, limit, { visibleOnly: false, except: STUDENT_TEXT_SELECTOR });
 }
 
-/** Assessment checks run on this bounded view before page content is stored. */
+/** Everything the page shows, drafts included. Only for assessment checks, which must see it all. */
 export function boundedVisibleText(document: Document, limit = 4_000): string {
   return document.body ? composedText(document.body, limit, { visibleOnly: true }) : '';
 }
@@ -91,10 +101,10 @@ function composedText(element: Element, limit: number, { visibleOnly, except = '
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** The first element of the course's own that matches, in order of preference. */
 export function firstMatch(root: ParentNode, selectors: readonly string[]): Element | null {
   for (const selector of selectors) {
-    const match = root.querySelector(selector);
-    if (match) return match;
+    for (const match of root.querySelectorAll(selector)) if (!isStudentText(match)) return match;
   }
   return null;
 }
@@ -113,17 +123,15 @@ export function allMatches(root: ParentNode, selectors: readonly string[]): Elem
   return matches;
 }
 
+/** An element's text, without anything the student wrote in or around it. */
 export function normalizedText(element: Element | null): string {
-  return element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-}
-
-/** An element's text without anything the student wrote inside it. */
-export function courseText(element: Element): string {
-  if (isStudentText(element)) return '';
-  if (!element.querySelector(STUDENT_TEXT_SELECTOR)) return normalizedText(element);
-  const copy = element.cloneNode(true) as Element;
-  for (const own of copy.querySelectorAll(STUDENT_TEXT_SELECTOR)) own.remove();
-  return normalizedText(copy);
+  if (!element || isStudentText(element)) return '';
+  let said = element;
+  if (element.querySelector(STUDENT_TEXT_SELECTOR)) {
+    said = element.cloneNode(true) as Element;
+    for (const own of said.querySelectorAll(STUDENT_TEXT_SELECTOR)) own.remove();
+  }
+  return said.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
 
 export function attributeText(element: Element, names: readonly string[]): string {
@@ -202,6 +210,7 @@ export function readablePageText(document: Document): { text: string; warnings: 
   // alter a D2L skin, because skins often share nodes with its own controls.
   const copy = source.cloneNode(true) as Element;
   for (const element of copy.querySelectorAll(`script, style, noscript, nav, header, footer, [aria-hidden="true"], ${STUDENT_TEXT_SELECTOR}`)) element.remove();
+  // `source` can be the body, which `firstMatch` did not choose.
   const text = (isStudentText(source) ? '' : normalizedText(copy).slice(0, 20_000))
     // Text a component draws is not in the clone.
     || (isStudentText(document.body) ? '' : composedText(document.body, 20_000, { visibleOnly: true, except: STUDENT_TEXT_SELECTOR }));
