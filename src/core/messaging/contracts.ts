@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { courseSchema, courseTaskSchema, pageContentSchema, pageTypeSchema } from '../domain';
+import { courseSchema, courseTaskSchema, dateMentionSchema, MAX_DATE_MENTIONS, MAX_DEADLINE_READINGS, pageContentSchema, pageTypeSchema } from '../domain';
 import { SESSION_MESSAGE_SCHEMAS } from './sessionContracts';
 import { popupActionSchema } from '../view/popup';
 import { DOCUMENT_MESSAGE_SCHEMAS } from '../documents/library';
 import {
+  reviewTargetRequestSchema,
   snapshotRequestSchema,
 } from '../actor/contracts';
 
@@ -49,6 +50,8 @@ export const extractionResultSchema = z.object({
   url: z.string().url(),
   course: courseSchema.nullable(),
   tasks: z.array(courseTaskSchema).max(LIMITS.taskCount).default([]),
+  /** Course text that states a date, matched to coursework by the worker. */
+  dateMentions: z.array(dateMentionSchema).max(MAX_DATE_MENTIONS).optional(),
   content: pageContentSchema.nullable(),
   warnings: z.array(boundedString(500)).max(LIMITS.warningCount).default([]),
 });
@@ -141,6 +144,23 @@ export const toggleRequirementSchema = z.object({
   done: z.boolean(),
 });
 
+/** Settle what a new reading of the page changed on a checklist item. */
+export const reviewRequirementSchema = z.object({
+  type: z.literal('review-requirement'),
+  checklistId: z.string().min(1),
+  requirementId: z.string().min(1),
+  decision: z.enum(['keep', 'remove']),
+  /** The wording and change on screen. The worker refuses if either has moved on. */
+  seen: z.object({ text: z.string().min(1).max(LIMITS.text), noticedAt: z.string().datetime().nullable() }).strict(),
+});
+
+/** Add an item the student wrote themselves. */
+export const addRequirementSchema = z.object({
+  type: z.literal('add-requirement'),
+  checklistId: z.string().min(1),
+  text: z.string().trim().min(1).max(320),
+});
+
 /**
  * Draft coursework for the student to review. The result is always stored as a
  * `generated` note block and always carries its label; there is no path that
@@ -171,6 +191,39 @@ export const correctTaskSchema = z.object({
   value: z.union([z.string().max(500), z.number(), z.null()]),
 });
 
+/** The student's answer about which date is right. The worker checks it still applies. */
+const readingIdSchema = z.string().min(1).max(700);
+const seenReadingsSchema = z.array(readingIdSchema).max(MAX_DEADLINE_READINGS);
+export const deadlineResolutionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('use-source'), readingId: readingIdSchema, seen: seenReadingsSchema }).strict(),
+  z.object({
+    kind: z.literal('correct'),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
+    seen: seenReadingsSchema,
+  }).strict(),
+  z.object({ kind: z.literal('acknowledge-move'), readingId: readingIdSchema }).strict(),
+  z.object({ kind: z.literal('accept-suggestion'), readingId: readingIdSchema }).strict(),
+  z.object({ kind: z.literal('dismiss-suggestion'), readingId: readingIdSchema }).strict(),
+  z.object({ kind: z.literal('reopen') }).strict(),
+]);
+export type DeadlineResolutionMessage = z.infer<typeof deadlineResolutionSchema>;
+
+export const resolveDeadlineSchema = z.object({
+  type: z.literal('resolve-deadline'),
+  taskId: z.string().min(1).max(1_000),
+  resolution: deadlineResolutionSchema,
+});
+
+/** The student's answer to "did you hand this in?", tied to the evidence it was asked about. */
+export const confirmCompletionSchema = z.object({
+  type: z.literal('confirm-completion'),
+  taskId: z.string().min(1).max(1_000),
+  handedIn: z.boolean(),
+  /** `statusRevision` of the task as it was shown. */
+  seen: z.string().min(1).max(5_000),
+}).strict();
+
 /* ---------------- the union ---------------- */
 
 export const messageSchema = z.discriminatedUnion('type', [
@@ -188,10 +241,14 @@ export const messageSchema = z.discriminatedUnion('type', [
   decideApprovalSchema,
   workflowCommandSchema,
   correctTaskSchema,
+  resolveDeadlineSchema,
+  confirmCompletionSchema,
   createNoteSchema,
   buildChecklistSchema,
   reviewDraftSchema,
   toggleRequirementSchema,
+  reviewRequirementSchema,
+  addRequirementSchema,
   composeDraftSchema,
   modelStatusSchema,
   getChecklistSchema,
@@ -221,10 +278,14 @@ export const ALLOWED_SENDERS: Record<MessageType, readonly SenderRole[]> = {
   'decide-approval': ['extension-ui'],
   'workflow-command': ['extension-ui'],
   'correct-task': ['extension-ui'],
+  'resolve-deadline': ['extension-ui'],
+  'confirm-completion': ['extension-ui'],
   'create-note': ['extension-ui'],
   'build-checklist': ['extension-ui'],
   'review-draft': ['extension-ui'],
   'toggle-requirement': ['extension-ui'],
+  'review-requirement': ['extension-ui'],
+  'add-requirement': ['extension-ui'],
   'compose-draft': ['extension-ui'],
   'model-status': ['extension-ui'],
   'get-checklist': ['extension-ui'],
@@ -277,5 +338,6 @@ export const contentRequestSchema = z.union([
   // above — the schemas themselves (see core/actor/contracts.ts) are strict,
   // so a forged extra field never reaches the content script's actor.
   snapshotRequestSchema,
+  reviewTargetRequestSchema,
 ]);
 export type ContentRequest = z.infer<typeof contentRequestSchema>;

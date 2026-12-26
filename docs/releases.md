@@ -1,16 +1,15 @@
 # Motion builds and releases
 
-Motion ships through the Chrome Web Store for students, and distributes
-unpacked developer builds on GitHub for review and testing. The GitHub
-workflows do not publish to the Chrome Web Store or change the extension's
-version automatically; store releases are uploaded by hand from a tagged
-version (see `CHROMEWEBSTORE.md`).
+Motion is in the [Chrome Web Store](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh)
+and is also published as unpacked builds on GitHub. The GitHub workflows do not
+publish to the store or change the extension's version automatically. The store
+package is uploaded by hand from a tagged version (see `CHROMEWEBSTORE.md`), so
+the store can be a version behind.
 
 ## Download channels
 
 | Channel                | Download                                                                                                                  | Behaviour                                                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Chrome Web Store       | The published listing                                                                                                     | The supported channel for students. Chrome installs updates automatically; no developer mode or manual reload is needed.      |
 | Main development build | [motion-extension-latest.zip](https://github.com/alexou8/motion/releases/download/main-build/motion-extension-latest.zip) | Refreshed after a validated push to `main`, including merged pull requests. A prerelease that may include unfinished features. |
 | Versioned release      | [Latest versioned release](https://github.com/alexou8/motion/releases/latest)                                             | Published by a matching `vX.Y.Z` tag. Published assets are never replaced by these workflows.                                  |
 | Branch or pull request | The **Build** run's Artifacts section                                                                                     | An unpacked extension for review; artifacts expire after 30 days and require GitHub access.                                    |
@@ -31,7 +30,8 @@ A failed refresh leaves a draft until a successful rerun or later main build.
 `validate.yml` is shared by branch builds, pull requests, main builds and tagged
 releases. It runs locked installation, type checking, unit tests, release integrity
 tests, native companion tests, linting, production building, Chromium extension,
-agent, launcher and coursework checks, and provider streaming/recovery checks.
+agent, approval, launcher, deadline, checklist, document and coursework checks,
+the site demo, and provider streaming/recovery checks.
 It packages the production build only after those checks pass.
 
 Release preparation additionally checks:
@@ -61,10 +61,12 @@ SHAs; Dependabot proposes reviewed weekly updates to those pins.
 
 1. Choose a three-part Chrome-compatible version. Update `package.json`, the
    root version entries in `package-lock.json`, and `src/manifest.config.ts`
-   together. Update release documentation and the roadmap with actual evidence.
+   together. Move the changes under a heading for that version in
+   [CHANGELOG.md](../CHANGELOG.md), and update release documentation and the
+   roadmap with actual evidence.
 2. Open and merge a reviewed pull request after the shared gate passes.
-3. Tag the intended commit, for example `git tag -a v0.1.2 <commit> -m "Release 0.1.2"`,
-   then push that specific tag with `git push origin v0.1.2`.
+3. Tag the intended commit, for example `git tag -a v0.2.0 <commit> -m "Release 0.2.0"`,
+   then push that specific tag with `git push origin v0.2.0`.
 4. The **Release** workflow revalidates the tagged source, checks that the remote
    tag still resolves to that commit, creates a draft, uploads both ZIPs,
    `motion-release.json` and `SHA256SUMS`, then publishes it with generated notes.
@@ -115,6 +117,28 @@ Get-FileHash .\motion-extension-latest.zip -Algorithm SHA256
 ```
 
 Compare that result with the matching filename's digest in `SHA256SUMS`.
+
+## Release gate for the keychain companion
+
+CI covers the companion's protocol, framing, installer and archive on Linux with
+synthetic vaults. It does not cover a real vault. `npm run test:keychain-browser`
+does, but it needs a visible, branded Google Chrome and the login Keychain of a
+signed-in macOS user, so it exits with `SKIP` anywhere else and is not a hosted
+CI job. Its result on a hosted runner has not been established.
+
+Before tagging a release that changes `native/`, `src/platform/ai/secrets.ts` or
+the companion permission, run this on a Mac with Google Chrome in `/Applications`:
+
+```sh
+npm ci
+npm run build:e2e-keychain
+npm run test:keychain-browser
+```
+
+It uses a synthetic key, an isolated Chrome profile and an isolated companion
+folder. Record the macOS and Chrome versions, the commit and the number of
+passed checks in the release pull request. A `SKIP` line is not a pass. Without
+that record, do not claim the companion was verified for the release.
 
 ## Recover a failed publication
 

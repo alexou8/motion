@@ -53,6 +53,8 @@ function sentences(text: string): string[] {
 
 const MIN_LENGTH = 12;
 const MAX_LENGTH = 320;
+/** Reading stops here, so a full list may be missing items the page still states. */
+export const MAX_REQUIREMENTS = 40;
 
 /**
  * Pull requirement-shaped statements out of instruction text.
@@ -64,7 +66,7 @@ const MAX_LENGTH = 320;
  */
 export function deriveRequirements(
   blocks: { text: string; kind: 'list-item' | 'table-cell' | 'paragraph' | 'heading' }[],
-  limit = 40,
+  limit = MAX_REQUIREMENTS,
 ): DerivedRequirement[] {
   const found: DerivedRequirement[] = [];
   const seen = new Set<string>();

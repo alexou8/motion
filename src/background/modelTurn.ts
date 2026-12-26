@@ -1,4 +1,5 @@
 import { type TruncationReason, ProviderError } from '@/core/ai/types';
+import { MAX_PROMPT_CHARS, recentTurns, requestChars } from '@/core/ai/budget';
 import { buildAgentPrompt } from '@/core/agent/prompt';
 import { buildStepContext } from '@/core/agent/context';
 import { fallbackPlan } from '@/core/agent/fallback';
@@ -7,6 +8,7 @@ import { parseAgentResponse, type AgentPlanStep } from '@/core/agent/plan';
 import { buildTrustedRefs, type RefTables, type WorkspaceTab } from '@/core/agent/refs';
 import { courseSchema, courseTaskSchema, type CourseTask, noteSchema } from '@/core/domain';
 import { type CourseLink } from '@/core/graph';
+import { tierOf } from '@/core/policy';
 import { appendActivity, appendMessage, recordBlocker, setPlan, transitionSession, type AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { Repository } from '@/core/storage/repository';
@@ -255,23 +257,42 @@ async function refsFor(session: AgentSession, tabs: TabsCapability): Promise<{
   }
 }
 
-function hydrateStep(step: StepPlan, refs: RefTables): StepPlan {
+/** What the student is told a press does, or null for one no capability carries out. */
+function effectOfPress(action: StepPlan['action']): string | null {
+  if (action === 'submit-assignment') return 'This will create a final LMS submission.';
+  if (action === 'post-discussion') return 'This will post this discussion response.';
+  // The same for a search form: the page can change what a form does after this
+  // is written, and the student must not be told that it does less than it does.
+  return action === 'finalize-remote-draft' ? 'This will send this form to the site. Motion may not be able to undo it.' : null;
+}
+
+/**
+ * Fills in what the model does not know: snapshot ids, and which page a step
+ * reads when nothing named one. A page the guard already resolved is left as
+ * it is; the capability finds the tab showing that page and checks it again
+ * when it reads. Returns a reason when the page would have to be guessed.
+ */
+function hydrateStep(step: StepPlan, refs: RefTables): StepPlan | string {
   const input = { ...step.input };
   const tabId = input['tabId'];
   if (typeof tabId === 'number') {
     const tabRef = refs.refByTabId.get(tabId);
     const snapshot = tabRef ? refs.snapshotByTabRef.get(tabRef) : undefined;
     if (snapshot && input['handle']) input['snapshotId'] = snapshot.snapshotId;
-    if (step.action === 'submit-assignment' || step.action === 'post-discussion') {
+    if (tierOf(step.action) === 'fresh-confirmation') {
+      const effect = effectOfPress(step.action);
+      if (!effect) return 'Motion does not press this kind of control; press it yourself';
       input['target'] = String(input['target'] ?? step.title);
-      input['effect'] = step.action === 'submit-assignment'
-        ? 'This will create a final LMS submission.'
-        : 'This will post this discussion response.';
+      input['effect'] = effect;
     }
   }
-  if ((step.action === 'read-page' || step.action === 'create-checklist') && input['tabId'] === undefined) {
-    const first = refs.tabByRef.values().next().value as WorkspaceTab | undefined;
-    if (first) input['tabId'] = first.tabId;
+  if ((step.action === 'read-page' || step.action === 'create-checklist') && input['tabId'] === undefined && input['url'] === undefined) {
+    const open = [...refs.tabByRef.values()];
+    if (open.length > 1) return 'more than one page is open here, and nothing says which one to use';
+    if (open[0]) {
+      input['tabId'] = open[0].tabId;
+      input['url'] = open[0].url;
+    }
   }
   return { ...step, input };
 }
@@ -304,7 +325,9 @@ async function guardPlan(
     } else if (result.decision.decision === 'forbid') {
       rejected.push(`${item.title}: ${result.decision.reason}`);
     } else {
-      steps.push({ ...hydrateStep(result.step, refs), title: item.title });
+      const hydrated = hydrateStep(result.step, refs);
+      if (typeof hydrated === 'string') rejected.push(`${item.title}: ${hydrated}`);
+      else steps.push({ ...hydrated, title: item.title });
     }
   }
   return { steps, rejected };
@@ -568,12 +591,13 @@ export async function runModelTurn(
       tasks: prepared.tasks.filter((task) => !excludedUrls.has(task.provenance.sourceUrl)),
       notes: prepared.notes, snapshots: prepared.snapshots,
       tabs: [...prepared.refs.tabByRef.values()].filter((tab) => !excludedUrls.has(tab.url)) });
-    const prompt = buildAgentPrompt({ session: beforeStream, goalText: studentText, refs,
-      stepContext: buildStepContext(beforeStream, prepared.notes) });
-    const messages = beforeStream.conversation.slice(-12).map((entry) => ({
+    const messages = recentTurns(beforeStream.conversation.slice(-12).map((entry) => ({
       role: entry.role === 'student' ? 'user' as const : 'assistant' as const,
-      content: entry.text.slice(0, 4_000),
-    }));
+      content: entry.text,
+    })));
+    const prompt = buildAgentPrompt({ session: beforeStream, goalText: studentText, refs,
+      stepContext: buildStepContext(beforeStream, prepared.notes),
+      maxChars: MAX_PROMPT_CHARS - requestChars({ system: '', messages }) });
     // A session turn is a structured plan, so a reply the provider flagged as
     // cut short, declined or incomplete is never committed even when the text
     // happens to parse: a plan missing its last steps would run as if whole.

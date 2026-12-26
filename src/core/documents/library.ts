@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DOCUMENT_LIMITS, parsedDocumentSchema } from './contracts';
+import { DOCUMENT_LIMITS, parsedDocumentFieldsSchema, parsedDocumentSchema } from './contracts';
 
 export const DOCUMENT_LIBRARY_LIMIT = 100;
 export const DOCUMENT_RESULT_LIMIT = 40;
@@ -10,7 +10,7 @@ const format = z.enum(['pdf', 'pptx']);
 const courseId = id.nullable();
 const tabId = z.number().int().nonnegative();
 
-const indexedDocumentObjectSchema = parsedDocumentSchema.innerType().extend({
+const indexedDocumentObjectSchema = parsedDocumentFieldsSchema.extend({
   id,
   title,
   courseId,
@@ -21,7 +21,7 @@ const indexedDocumentObjectSchema = parsedDocumentSchema.innerType().extend({
 export const indexedDocumentSchema = indexedDocumentObjectSchema.superRefine((document, context) => {
   const parsed = parsedDocumentSchema.safeParse({ format: document.format, units: document.units,
     totalUnits: document.totalUnits, truncated: document.truncated, warnings: document.warnings });
-  if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue(issue);
+  if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue({ code: 'custom', message: issue.message, path: [...issue.path] });
 });
 export type IndexedDocument = z.infer<typeof indexedDocumentSchema>;
 

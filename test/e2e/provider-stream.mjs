@@ -39,6 +39,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 import { startLocalOpenAIServer } from './local-openai-server.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -104,6 +105,7 @@ const state = async () => (await send({ type: 'get-state' }))?.result ?? null;
 try {
   const worker = await waitForWorker();
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   check('e2e-provider extension loads and declares the local provider host permission', Boolean(extensionId));
 
   const manifestGranted = await context.newPage().then(async (page) => {

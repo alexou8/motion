@@ -1,7 +1,12 @@
+import { identifierOf, pathIdentifiers, repeatsPath } from './d2lIdentifiers';
+
 /** DOM utilities are intentionally read-only; adapters run against the live LMS page. */
 
-/** Native, open roots only; bounded even when a page has few matching controls. */
-export function* openShadowMatches(root: ParentNode, selector: string): Generator<Element> {
+/**
+ * Yields matches in document order, through native open roots only. Returns
+ * false when it stopped before the end of the page.
+ */
+export function* openShadowMatches(root: ParentNode, selector: string): Generator<Element, boolean> {
   const pending: Element[] = [];
   let element = root.firstElementChild;
   let visited = 0;
@@ -14,6 +19,7 @@ export function* openShadowMatches(root: ParentNode, selector: string): Generato
     if (shadowChild && lightChild) pending.push(lightChild);
     element = shadowChild ?? lightChild ?? pending.pop() ?? null;
   }
+  return element === null;
 }
 
 export function composedParent(element: Element): Element | null {
@@ -23,17 +29,42 @@ export function composedParent(element: Element): Element | null {
   return root instanceof ShadowRoot ? root.host : null;
 }
 
+/** What the student writes in, as opposed to what the page says. */
+export const EDITABLE_SELECTOR = '[contenteditable="" i], [contenteditable="true" i], [contenteditable="plaintext-only" i]';
+
+const STUDENT_TEXT_SELECTOR = `textarea, ${EDITABLE_SELECTOR}`;
+
+/** The nearest match at or above an element, looking out of shadow roots too. */
+export function composedClosest(element: Element, selector: string): Element | null {
+  let current: Element | null = element;
+  while (current && !current.matches(selector)) current = composedParent(current);
+  return current;
+}
+
+/**
+ * Whether an element is, or is part of, something the student writes in.
+ *
+ * Every reader below leaves such text out, so what a page says never includes
+ * what the student is writing on it. Titles, labels, headings, tasks and dates
+ * all come from here, and any of them can end up in a request to a model. The
+ * one exception is `boundedVisibleText`, which only decides whether Motion must
+ * stand back and is never stored or sent.
+ */
+export function isStudentText(element: Element): boolean {
+  return element.ownerDocument.designMode === 'on' || composedClosest(element, STUDENT_TEXT_SELECTOR) !== null;
+}
+
 /** Link text can be projected through slots instead of stored on the anchor. */
 export function elementLabelText(element: Element, limit = 500): string {
-  return composedText(element, limit, false);
+  return isStudentText(element) ? '' : composedText(element, limit, { visibleOnly: false, except: STUDENT_TEXT_SELECTOR });
 }
 
-/** Assessment checks run on this bounded view before page content is stored. */
+/** Everything the page shows, drafts included. Only for assessment checks, which must see it all. */
 export function boundedVisibleText(document: Document, limit = 4_000): string {
-  return document.body ? composedText(document.body, limit, true) : '';
+  return document.body ? composedText(document.body, limit, { visibleOnly: true }) : '';
 }
 
-function composedText(element: Element, limit: number, visibleOnly: boolean): string {
+function composedText(element: Element, limit: number, { visibleOnly, except = '' }: { visibleOnly: boolean; except?: string }): string {
   const pending: Node[] = [element];
   const maxVisited = 50_000;
   let text = '';
@@ -53,6 +84,7 @@ function composedText(element: Element, limit: number, visibleOnly: boolean): st
     }
     if (node instanceof Element) {
       if (node.matches('script, style, noscript, template')) continue;
+      if (except && node.matches(except)) continue;
       if (visibleOnly) {
         if (node.matches('[hidden]')) continue;
         const style = element.ownerDocument.defaultView?.getComputedStyle(node);
@@ -69,10 +101,10 @@ function composedText(element: Element, limit: number, visibleOnly: boolean): st
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** The first element of the course's own that matches, in order of preference. */
 export function firstMatch(root: ParentNode, selectors: readonly string[]): Element | null {
   for (const selector of selectors) {
-    const match = root.querySelector(selector);
-    if (match) return match;
+    for (const match of root.querySelectorAll(selector)) if (!isStudentText(match)) return match;
   }
   return null;
 }
@@ -91,8 +123,15 @@ export function allMatches(root: ParentNode, selectors: readonly string[]): Elem
   return matches;
 }
 
+/** An element's text, without anything the student wrote in or around it. */
 export function normalizedText(element: Element | null): string {
-  return element?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  if (!element || isStudentText(element)) return '';
+  let said = element;
+  if (element.querySelector(STUDENT_TEXT_SELECTOR)) {
+    said = element.cloneNode(true) as Element;
+    for (const own of said.querySelectorAll(STUDENT_TEXT_SELECTOR)) own.remove();
+  }
+  return said.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
 
 export function attributeText(element: Element, names: readonly string[]): string {
@@ -103,10 +142,21 @@ export function attributeText(element: Element, names: readonly string[]): strin
   return '';
 }
 
+/**
+ * The URL Motion stores as a source. Brightspace serves every assignment from
+ * one path and tells them apart by numeric ids in the query, so dropping the
+ * whole query would leave a link that opens nothing. An id the path already
+ * states adds nothing and is dropped too, as is everything else in the query:
+ * session, tracking and view state.
+ */
 export function canonicalUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    parsed.search = '';
+    const identity = [...parsed.searchParams].filter(([key, value]) => {
+      const name = identifierOf(key);
+      return name !== null && /^\d+$/.test(value) && !repeatsPath(parsed, name, value);
+    });
+    parsed.search = new URLSearchParams(identity).toString();
     parsed.hash = '';
     return parsed.toString();
   } catch {
@@ -135,9 +185,7 @@ export function boundedWarning(text: string): string {
 
 export function courseIdFromUrl(url: string): string | null {
   try {
-    const path = new URL(url).pathname;
-    const match = path.match(/\/d2l\/(?:home|le\/content|le\/lessons|le\/calendar|le)\/(\d+)(?:\/|$)/i);
-    return match?.[1] ?? null;
+    return pathIdentifiers(new URL(url).pathname).get('ou') ?? null;
   } catch {
     return null;
   }
@@ -150,6 +198,7 @@ export function extractWeight(text: string): number | null {
   return weight >= 0 && weight <= 100 ? weight : null;
 }
 
+/** What the page says. Never what the student is writing on it: this text can go to a cloud model. */
 export function readablePageText(document: Document): { text: string; warnings: string[] } {
   const warnings: string[] = [];
   const region = firstMatch(document, ['main', '[role="main"]', '.d2l-page-main', '#d2l-main-wrapper']);
@@ -160,8 +209,11 @@ export function readablePageText(document: Document): { text: string; warnings: 
   // Clone before removing navigation and scripts: the content script must not
   // alter a D2L skin, because skins often share nodes with its own controls.
   const copy = source.cloneNode(true) as Element;
-  for (const element of copy.querySelectorAll('script, style, noscript, nav, header, footer, [aria-hidden="true"]')) element.remove();
-  const text = normalizedText(copy).slice(0, 20_000) || boundedVisibleText(document, 20_000);
+  for (const element of copy.querySelectorAll(`script, style, noscript, nav, header, footer, [aria-hidden="true"], ${STUDENT_TEXT_SELECTOR}`)) element.remove();
+  // `source` can be the body, which `firstMatch` did not choose.
+  const text = (isStudentText(source) ? '' : normalizedText(copy).slice(0, 20_000))
+    // Text a component draws is not in the clone.
+    || (isStudentText(document.body) ? '' : composedText(document.body, 20_000, { visibleOnly: true, except: STUDENT_TEXT_SELECTOR }));
   if (!text) warnings.push('Readable content was empty or the page is still loading.');
   return { text, warnings };
 }

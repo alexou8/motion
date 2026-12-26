@@ -85,4 +85,16 @@ describe('parseDueDate', () => {
     const raw = '  not a date  ';
     expect(parseDueDate(raw, now, 'UTC')).toEqual({ iso: null, raw, zoneEvidence: 'none', timeAssumed: false, confidence: 'low' });
   });
+
+  it.each([
+    ['Oct. 14, 2025 at 11:59 p.m.', '2025-10-15T03:59:00.000Z'],
+    ['14 Oct. 2025, 9 a.m.', '2025-10-14T13:00:00.000Z'],
+    ['October 14, 2025 at noon', '2025-10-14T16:00:00.000Z'],
+  ])('reads the abbreviations people write in prose: %s', (raw, iso) => {
+    expect(parseDueDate(raw, now, 'America/Toronto')).toMatchObject({ iso, timeAssumed: false });
+  });
+
+  it('does not guess which end of the day "midnight" means', () => {
+    expect(parseDueDate('October 14, 2025 at midnight', now, 'America/Toronto')).toMatchObject({ timeAssumed: true });
+  });
 });

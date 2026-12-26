@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CourseTask } from '@/core/domain';
 import { DEFAULT_REMINDER_PREFERENCES, type ReminderPreferences } from './preferences';
-import { planReminders } from './planner';
+import { applyReadings, channelFor, type NewReading } from '../deadlines';
+import { planReminders, remainingCopy, targetForPlan } from './planner';
 
 const NOW = new Date('2026-09-15T12:00:00.000Z');
 const ZONE = 'America/Toronto';
@@ -138,5 +139,49 @@ describe('planReminders', () => {
     );
     expect(planned[0]?.body).toContain('(approximate time)');
     expect(planned[0]?.body).not.toContain("haven't started");
+  });
+});
+
+describe('planReminders with uncertain evidence', () => {
+  const ALL = enabled({ offsets: { ...DEFAULT_REMINDER_PREFERENCES.offsets, assignment: { '2d': true, morning: true, '2h': true } } });
+  const reading = (source: 'assignment-page' | 'calendar', iso: string): NewReading => ({
+    source, channel: channelFor(source, ''), role: 'due', standing: 'observed',
+    due: { ...task('x', iso).due, lastObservedAt: NOW.toISOString() }, provenance: task('x', iso).provenance,
+  });
+
+  it('keeps reminding about a completion nothing backs up', () => {
+    const flagged = task('flagged', '2026-09-20T16:00:00.000Z', {
+      status: 'submitted', statusReview: { reason: 'unverified-completion', flaggedAt: NOW.toISOString() },
+    });
+    expect(planReminders([flagged], ALL, NOW, ZONE)).not.toHaveLength(0);
+    expect(planReminders([{ ...flagged, statusReview: null }], ALL, NOW, ZONE)).toHaveLength(0);
+  });
+
+  it('plans on the earlier of two dates, and on the later only after it passes', () => {
+    const early = '2026-09-20T16:00:00.000Z';
+    const late = '2026-09-21T03:59:00.000Z';
+    const disputed = applyReadings(
+      task('disputed', early, { deadlineReadings: [] }), [reading('assignment-page', late), reading('calendar', early)], { now: NOW, timeZone: ZONE },
+    );
+    expect(disputed.due.iso).toBe(early);
+    const planned = planReminders([disputed], ALL, NOW, ZONE);
+    const forLate = planned.filter((plan) => plan.id.endsWith(late));
+    expect(planned.some((plan) => plan.id.endsWith(early))).toBe(true);
+    // Two days before the later date is still before the earlier one passes.
+    expect(forLate.map((plan) => plan.fireAt.toISOString())).toEqual(['2026-09-21T01:59:00.000Z']);
+    expect(planned[0]?.body).toContain('more than one date');
+    expect(targetForPlan(forLate[0]!.id, disputed, ZONE)?.task.due.iso).toBe(late);
+  });
+
+  it('never states a time the page did not give', () => {
+    const dateOnly = task('date-only', '2026-09-20T04:00:00.000Z', {
+      due: { ...task('x', '2026-09-20T04:00:00.000Z').due, raw: 'Due September 20, 2026', timeAssumed: true, confidence: 'medium' },
+    });
+    const planned = planReminders([dateOnly], ALL, NOW, ZONE);
+    // Two days ahead, moved out of quiet hours, and the morning of the day.
+    expect(planned.map((plan) => plan.fireAt.toISOString())).toEqual(['2026-09-18T12:00:00.000Z', '2026-09-20T12:00:00.000Z']);
+    const copy = [...planned.map((plan) => plan.body), remainingCopy(dateOnly, new Date('2026-09-20T12:00:00.000Z'), ZONE).body].join(' ');
+    expect(copy).not.toMatch(/\d:\d\d|midnight|now/);
+    expect(copy).toContain('The page gives no time');
   });
 });

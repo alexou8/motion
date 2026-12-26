@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Motion is a Chrome side panel for Brightspace that tells you when your course contradicts itself or a deadline moves, and shows the evidence. Try it on a made-up course, with nothing to install." />
+    <meta name="color-scheme" content="light dark" />
+    <title>Motion: know when your course contradicts itself or a deadline moves</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Motion: know when your course contradicts itself or a deadline moves" />
+    <meta property="og:description" content="Motion is a Chrome side panel for Brightspace that tells you when your course contradicts itself or a deadline moves, and shows the evidence. Try it on a made-up course, with nothing to install." />
+    <link rel="icon" type="image/svg+xml" href="../src/assets/brand/motion-mark.svg" />
+  </head>
+  <body>
+    <a class="skip" href="#demo">Skip to the demo</a>
+    <header class="top">
+      <a class="brand" href="/motion/"><img src="../src/assets/brand/motion-mark.svg" alt="" width="32" height="32" />Motion</a>
+      <nav aria-label="Site">
+        <a href="https://github.com/alexou8/motion">Source</a>
+        <a href="https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh">Install</a>
+        <a href="/motion/privacy.html">Privacy</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="intro">
+        <h1>Know when your course contradicts itself or a deadline moves</h1>
+        <p>Motion is a Chrome side panel for Brightspace. It compares the dates your course pages give, shows you the evidence, and asks before it acts. This is the real panel, running in your browser on a made-up course. There is nothing to install.</p>
+      </section>
+
+      <section id="demo" class="demo" aria-label="Interactive demo" tabindex="-1">
+        <div class="guide">
+          <h2>Things to try</h2>
+          <ol id="steps"></ol>
+          <button id="all-steps" class="all-steps" type="button" aria-expanded="false" aria-controls="steps"></button>
+          <p id="status" class="status" role="status"></p>
+          <button id="next" class="step-run next" type="button"></button>
+          <button id="restart" class="restart" type="button">Restart the demo</button>
+        </div>
+        <div class="window">
+          <div class="chrome">
+            <div id="tabs" class="tabs" role="group" aria-label="Simulated tabs"></div>
+            <div class="bar"><span id="address" class="address"></span><span class="tag">Simulated browser and AI, synthetic course</span></div>
+          </div>
+          <div class="split" id="split">
+            <div id="pages" class="pages"></div>
+            <div id="panel" class="panel"></div>
+          </div>
+        </div>
+        <div id="worker" class="offstage" inert aria-hidden="true"></div>
+        <noscript><p class="status">The demo needs JavaScript. The <a href="https://github.com/alexou8/motion">source and screenshots</a> are on GitHub.</p></noscript>
+      </section>
+
+      <section class="facts" aria-label="What is real in this demo">
+        <div>
+          <h2>Running for real</h2>
+          <p>The side panel, background worker and content script are the extension’s own code. So are the Brightspace page reader, date parser, deadline comparison, action policy, approval checks and IndexedDB storage.</p>
+        </div>
+        <div>
+          <h2>Simulated here</h2>
+          <p>The course, the browser window around it and the extension APIs are stand-ins. No AI runs: the assistant’s replies in step 5 are scripted and say so.</p>
+        </div>
+        <div>
+          <h2>Staying in your browser</h2>
+          <p>The demo loads only this site’s own files, and its content security policy blocks every other request. Nothing you type is sent anywhere.</p>
+        </div>
+      </section>
+
+      <details class="trace">
+        <summary>Messages the background worker handled (<span id="trace-count">0</span>)</summary>
+        <ol id="trace"></ol>
+      </details>
+    </main>
+
+    <footer>
+      <p>Motion is an independent project by Alex Ou. It is not affiliated with or endorsed by D2L or any university.</p>
+      <a href="/motion/privacy.html">Privacy policy</a>
+      <a href="https://github.com/alexou8/motion/issues">Support</a>
+    </footer>
+    <script type="module" src="./demo/main.ts"></script>
+  </body>
+</html>

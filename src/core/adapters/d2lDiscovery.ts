@@ -83,6 +83,8 @@ function apiTask(row: RecordValue, course: Course, sourceUrl: string, now: Date,
   const entityId = numberString(entity?.AssociatedEntityId ?? row.FolderId ?? row.CalendarEventId ?? row.Id);
   if (!entityId) return null;
   const capturedAt = now.toISOString();
+  const provenance: CourseTask['provenance'] = { sourceUrl, pageTitle: 'D2L calendar', platformId: 'd2l', pageType: 'calendar', capturedAt, extractionVersion: EXTRACTION_VERSION, strategy: 'lms-api' };
+  const complete = row.IsSubmitted === true ? 'IsSubmitted' : row.IsCompleted === true ? 'IsCompleted' : null;
   return {
     id: d2lTaskId(course.externalId ?? course.id.replace(/^d2l:/, ''), kind, entityId), courseId: course.id, title, kind,
     due: {
@@ -93,8 +95,9 @@ function apiTask(row: RecordValue, course: Course, sourceUrl: string, now: Date,
       confidence: dateKind === 'due' ? 'high' : 'low',
       lastObservedAt: capturedAt,
     },
-    dueHistory: [], dueConflict: null, status: row.IsCompleted === true || row.IsSubmitted === true ? 'submitted' : 'todo', weight: null,
-    provenance: { sourceUrl, pageTitle: 'D2L calendar', platformId: 'd2l', pageType: 'calendar', capturedAt, extractionVersion: EXTRACTION_VERSION, strategy: 'lms-api' },
+    dueHistory: [], dueConflict: null, status: complete ? 'submitted' : 'todo', weight: null,
+    ...(complete ? { statusEvidence: [{ claim: 'submitted' as const, raw: `${complete}: true`, source: 'lms-api' as const, provenance, observedAt: capturedAt }] } : {}),
+    provenance,
     corrections: [], studentEdited: false, manual: false, archived: false, createdAt: capturedAt, updatedAt: capturedAt,
   };
 }

@@ -51,6 +51,16 @@ export const requirementSchema = z.object({
   provenance: provenanceSchema,
   /** Added by the student rather than extracted. */
   manual: z.boolean().default(false),
+  /** What a later reading of the page found different, until the student has looked at it. */
+  change: z
+    .object({
+      kind: z.enum(['new', 'reworded', 'missing']),
+      previousText: z.string().nullable(),
+      noticedAt: z.string().datetime(),
+      reviewed: z.boolean(),
+    })
+    .nullable()
+    .optional(),
 });
 export type Requirement = z.infer<typeof requirementSchema>;
 

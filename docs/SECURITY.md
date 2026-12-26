@@ -93,9 +93,7 @@ never acts inside a graded, timed or proctored attempt.
   just-in-time host permission. The request contains the student's message,
   session plan/state labels, relevant notes, and bounded excerpts from pages
   Motion read for the session: at most 8,000 characters per source excerpt and
-  a 24,000-character selected page/note text budget. The complete agent system
-  prompt has a separate 24,000-character cap; bounded conversation history is
-  additional. Excluded sources are omitted from new direct source context;
+  24,000 for the whole request, conversation included. Excluded sources are omitted from new direct source context;
   prior notes/conversation may still contain their material. There is no
   Motion proxy or telemetry.
 - Never stored: LMS passwords, session tokens or cookies copied from pages,

@@ -5,7 +5,13 @@ import { z } from 'zod';
  * Stored on every extracted record so a later version can tell which rows were
  * produced by an older, possibly worse, parser and offer to re-verify them.
  */
-export const EXTRACTION_VERSION = 1;
+export const EXTRACTION_VERSION = 3;
+
+/** The first version that never reads what the student typed on a page as part of the page. */
+const FIRST_WITHOUT_DRAFTS = 3;
+
+/** Whether text read by this version is only the page's own. A record that does not say is an earlier one. */
+export const leavesOutDrafts = (extractionVersion: number | undefined): boolean => (extractionVersion ?? 0) >= FIRST_WITHOUT_DRAFTS;
 
 /**
  * Where a piece of information came from. Motion never shows an extracted fact
@@ -43,8 +49,8 @@ export type Confidence = z.infer<typeof confidenceSchema>;
  */
 export const correctionSchema = z.object({
   field: z.string().min(1),
-  originalValue: z.unknown(),
-  correctedValue: z.unknown(),
+  originalValue: z.unknown().optional(),
+  correctedValue: z.unknown().optional(),
   correctedAt: z.string().datetime(),
 });
 export type Correction = z.infer<typeof correctionSchema>;

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 import { observePresence } from './presence-browser-observer.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -218,6 +219,7 @@ async function seedWorkflow({ id, sessionId, action, title, input }) {
 try {
   const worker = await waitForWorker();
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   check('extension installs in Chromium', Boolean(extensionId), `extension id ${extensionId}`);
 
   panel = await context.newPage();
@@ -521,6 +523,36 @@ try {
       (await actorPage.locator('#form-result').textContent()) === 'SUBMITTED');
   const approvalReplay = await send({ type: 'decide-approval', approvalId: submitApproval.id, approved: true });
   check('stale or replayed approval cannot execute again', approvalReplay?.result === undefined || approvalReplay?.result === null || (await actorPage.locator('#form-result').textContent()) === 'SUBMITTED', 'single-use approval remains consumed');
+
+  // The page changes the reviewed control between the question and the answer.
+  // The answer must not carry over to what the control has become.
+  const pendingSubmit = (except) => waitFor(async () => (await state())?.approvals?.find((approval) =>
+    approval.action === 'submit-assignment' && approval.status === 'pending' && !except.includes(approval.id)), 20_000);
+  for (const [what, change, undo] of [
+    ['label', () => { const b = document.querySelector('#submit-work'); b.dataset.was = b.textContent; b.textContent = 'Delete assignment'; }, () => { const b = document.querySelector('#submit-work'); b.textContent = b.dataset.was; }],
+    ['form target', () => { document.querySelector('#submit-work').form.setAttribute('action', '/d2l/lms/dropbox/user/folder_delete.d2l'); }, () => { document.querySelector('#submit-work').form.setAttribute('action', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101'); }],
+    ['text it would send', () => { document.querySelector('#draft-field').value = 'Changed after the review'; }, () => undefined],
+    ['button value', () => { const b = document.querySelector('#submit-work'); b.name = 'action'; b.value = 'withdraw'; }, () => { const b = document.querySelector('#submit-work'); b.removeAttribute('name'); b.removeAttribute('value'); }],
+    ['field that is switched off', () => { document.querySelector('#draft-field').disabled = true; }, () => { document.querySelector('#draft-field').disabled = false; }],
+    ['base address', () => { const base = document.createElement('base'); base.href = '/elsewhere/'; document.head.append(base); document.querySelector('#submit-work').form.setAttribute('action', 'submit?ou=999999&db=101'); }, () => { document.querySelector('base').remove(); document.querySelector('#submit-work').form.setAttribute('action', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101'); }],
+    ['form target, by the page, during the last check', () => { window.aimAsItSends = (event) => event.target.setAttribute('action', '/d2l/lms/dropbox/user/folder_delete.d2l?ou=999999&db=101'); document.querySelector('#submit-work').form.addEventListener('formdata', window.aimAsItSends); }, () => { const { form } = document.querySelector('#submit-work'); form.removeEventListener('formdata', window.aimAsItSends); form.setAttribute('action', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=999999&db=101'); }],
+    ['value added as it sends', () => { window.addAsItSends = (event) => event.formData.append('extra', 'yes'); document.querySelector('#submit-work').form.addEventListener('formdata', window.addAsItSends); }, () => { document.querySelector('#submit-work').form.removeEventListener('formdata', window.addAsItSends); }],
+  ]) {
+    await actorPage.evaluate(() => { document.querySelector('#form-result').textContent = ''; });
+    const workflowId = `e2e-changed-${what.replace(/ /g, '-')}`;
+    await seedWorkflow({ id: workflowId, sessionId: createdSession.id, action: 'submit-assignment', title: `Submit, then the ${what} changes`, input: { tabId: actorTabId, snapshotId: snapshot?.snapshotId ?? '', handle: submit?.handle ?? '', target: 'Synthetic Example Assignment', effect: 'This will create a final LMS submission.' } });
+    await send({ type: 'workflow-command', workflowId, command: 'resume' });
+    const reviewed = await pendingSubmit([]);
+    await actorPage.evaluate(change);
+    await send({ type: 'decide-approval', approvalId: reviewed?.id, approved: true });
+    const askedAgain = await pendingSubmit([reviewed?.id]);
+    check(`an approval does not survive a changed ${what}: nothing is submitted and Motion asks again`,
+      Boolean(reviewed) && Boolean(askedAgain?.askedAgainBecause) && (await actorPage.locator('#form-result').textContent()) !== 'SUBMITTED',
+      askedAgain?.askedAgainBecause ?? 'no second approval');
+    await send({ type: 'decide-approval', approvalId: askedAgain?.id, approved: false });
+    await waitFor(async () => !(await state())?.approvals?.some((approval) => approval.action === 'submit-assignment' && approval.status === 'pending'), 10_000);
+    await actorPage.evaluate(undo);
+  }
 
   // A pending approval is deliberately expired in durable storage, then the
   // worker is stopped through CDP. The fresh worker must reject the old target

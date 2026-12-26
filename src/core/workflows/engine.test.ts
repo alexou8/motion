@@ -3,6 +3,7 @@ import { WorkflowEngine, type ApprovalStore, type StepCapability } from './engin
 import { InMemoryWorkflowStore } from '../storage/workflowStore';
 import { canTransition, LEASE_TTL_MS, type WorkflowDefinition } from './types';
 import type { ApprovalRequest } from '../policy';
+import type { ReviewedTarget } from '../actor/contracts';
 
 class MemoryApprovals implements ApprovalStore {
   readonly rows = new Map<string, ApprovalRequest>();
@@ -629,6 +630,44 @@ describe('fresh-confirmation approvals', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('a stored tier that contradicts the action cannot authorize it, and is asked again', async () => {
+    const { engine, approvals, execute } = freshEngine();
+    const created = await engine.create('submit-flow');
+    await engine.advance(created.id);
+    const approvalId = [...approvals.rows.keys()][0]!;
+    // As if the stored record were corrupted or edited to claim a weaker tier,
+    // which carries no mandatory expiry.
+    await approvals.save({ ...(await approvals.get(approvalId))!, tier: 'configurable' });
+
+    const after = await engine.decideApproval(approvalId, true);
+    expect(execute).not.toHaveBeenCalled();
+    expect(after?.status).toBe('awaiting-approval');
+    expect((await approvals.get(approvalId))?.status).toBe('expired');
+    const asked = [...approvals.rows.values()].find((row) => row.status === 'pending');
+    expect(asked?.tier).toBe('fresh-confirmation');
+
+    // The fresh, consistent request still works.
+    await engine.decideApproval(asked!.id, true);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stored approval that does not say when it was given lapses, and is asked again', async () => {
+    const { engine, store, approvals, time, execute } = freshEngine();
+    const created = await engine.create('submit-flow');
+    await engine.advance(created.id);
+    const [stored] = [...approvals.rows.values()];
+    // As if the worker stopped right after the answer was saved.
+    await approvals.save({ ...stored!, status: 'approved', decidedAt: null, expiresAt: new Date(time.now().getTime() + 60_000).toISOString() });
+    await store.update(created.id, (current) => ({ ...current, status: 'running' }));
+
+    expect((await engine.advance(created.id))?.status).toBe('awaiting-approval');
+    expect(execute).not.toHaveBeenCalled();
+    expect((await approvals.get(stored!.id))?.status).toBe('expired');
+    const asked = [...approvals.rows.values()].find((row) => row.status === 'pending');
+    expect((await engine.decideApproval(asked!.id, true))?.status).toBe('completed');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('an approval for one payload cannot execute a different payload (digest mismatch re-asks)', async () => {
     const { engine, store, approvals, execute } = freshEngine();
     const created = await engine.create('submit-flow');
@@ -714,7 +753,8 @@ describe('fresh-confirmation approvals', () => {
     await approvals.save({
       ...(await approvals.get(approvalId))!,
       status: 'approved',
-      // As decideApproval would record it: fresh confirmations always carry an expiry.
+      // As decideApproval would record it: fresh confirmations always carry the time of the answer and an expiry.
+      decidedAt: time.now().toISOString(),
       expiresAt: new Date(time.now().getTime() + 60_000).toISOString(),
     });
     await store.update(created.id, (current) => ({
@@ -932,5 +972,221 @@ describe('transition table', () => {
     expect(canTransition('awaiting-approval', 'running')).toBe(true);
     expect(canTransition('running', 'retry-scheduled')).toBe(true);
     expect(canTransition('paused', 'running')).toBe(true);
+  });
+});
+
+describe('claims after a pause', () => {
+  /** Two runs of one step, each finished by hand, so either can end last. */
+  function suspended() {
+    const finish: ((outcome: { kind: 'done'; result: string } | Error) => void)[] = [];
+    const current: (() => Promise<boolean>)[] = [];
+    const scheduleRetry = vi.fn();
+    const made = makeEngine({
+      scheduleRetry,
+      capabilities: [
+        capability('read-page', {
+          execute: (context) => {
+            current.push(context.stillCurrent);
+            return new Promise((resolve, reject) => {
+              finish.push((outcome) => (outcome instanceof Error ? reject(outcome) : resolve(outcome)));
+            });
+          },
+        }),
+        capability('extract-deadlines'),
+      ],
+    });
+    return { ...made, finish, current, scheduleRetry };
+  }
+
+  async function pausedAndResumed(test: ReturnType<typeof suspended>) {
+    const { engine, finish } = test;
+    const { id } = await engine.create('scan-course');
+    const first = engine.advance(id);
+    await vi.waitFor(() => expect(finish).toHaveLength(1));
+    await engine.pause(id);
+    const second = engine.resume(id);
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    return { id, first, second };
+  }
+
+  it('never commits the result of the run that was paused', async () => {
+    const test = suspended();
+    const { id, first, second } = await pausedAndResumed(test);
+    expect(await test.current[0]!()).toBe(false);
+    expect(await test.current[1]!()).toBe(true);
+
+    test.finish[0]!({ kind: 'done', result: 'stale' });
+    await first;
+    const during = await test.store.get(id);
+    expect(during?.steps[0]).toMatchObject({ status: 'running', result: null });
+    // The stale run must not release the claim it no longer holds either.
+    expect(during?.lease).not.toBeNull();
+
+    test.finish[1]!({ kind: 'done', result: 'fresh' });
+    await second;
+    expect((await test.store.get(id))?.steps[0]?.result).toBe('fresh');
+  });
+
+  it('ignores a failure from the run that was paused, and schedules nothing for it', async () => {
+    const test = suspended();
+    const { id, first, second } = await pausedAndResumed(test);
+    test.finish[0]!(new Error('stale failure'));
+    await first;
+    expect(test.scheduleRetry).not.toHaveBeenCalled();
+    expect((await test.store.get(id))?.steps[0]).toMatchObject({ status: 'running', error: null });
+    test.finish[1]!({ kind: 'done', result: 'fresh' });
+    await second;
+    expect((await test.store.get(id))?.status).toBe('completed');
+  });
+
+  it('does not let a run paused during its policy check fail or park the step', async () => {
+    let release: (() => void) | undefined;
+    const { engine, store } = makeEngine({
+      policyContext: async () => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { assessmentRestricted: true, allowedConfigurable: new Set() };
+      },
+      capabilities: [capability('fill-form-field')],
+      definitions: [{ ...readOnlyDefinition, plan: () => [{ id: 'fill', title: 'Fill', action: 'fill-form-field' }] }],
+    });
+    const { id } = await engine.create('scan-course');
+    const run = engine.advance(id);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await engine.pause(id);
+    release!();
+    await run;
+    expect(await store.get(id)).toMatchObject({ status: 'paused', steps: [{ status: 'pending' }] });
+  });
+
+  it('keeps counting claims across steps, pauses and retries', async () => {
+    const { engine, store } = makeEngine();
+    const { id } = await engine.create('scan-course');
+    await engine.advance(id);
+    const afterRun = (await store.get(id))!.claimSeq;
+    expect(afterRun).toBeGreaterThan(1);
+  });
+});
+
+describe('an approval is for the page as it was reviewed', () => {
+  const submit: WorkflowDefinition = {
+    id: 'submit',
+    version: 1,
+    title: 'Submit',
+    description: '',
+    plan: () => [
+      { id: 'send', title: 'Submit Assignment 2', action: 'submit-assignment', input: { target: 'Assignment 2' } },
+    ],
+  };
+  const target = (label: string): ReviewedTarget => ({
+    request: 'click',
+    origin: 'https://school.brightspace.com',
+    page: 'assignment-1',
+    role: 'button',
+    tag: 'button',
+    label,
+    formMethod: 'post',
+    destination: 'https://school.brightspace.com/d2l/submit',
+    contents: 'digest',
+  });
+
+  /** A page with one button; the capability refuses when it no longer matches, as the actor does. */
+  function page() {
+    const state = { label: 'Submit', draft: 'First draft', sent: 0, restricted: false };
+    const approvals = new MemoryApprovals();
+    const engine = new WorkflowEngine({
+      store: new InMemoryWorkflowStore(),
+      approvals,
+      definitions: [submit],
+      now: clock().now,
+      newId,
+      ownerId: 'worker-a',
+      capabilities: [
+        {
+          action: 'submit-assignment',
+          review: async () =>
+            state.restricted
+              ? { kind: 'blocked', reason: 'This page is a graded attempt.' }
+              : { kind: 'target', target: target(state.label), sends: [{ name: 'comments', kind: 'text' as const, value: state.draft }] },
+          execute: async ({ reviewed }) => {
+            if (reviewed?.label !== state.label)
+              return { kind: 'review-again', reason: `The control now says ${state.label}.` };
+            state.sent += 1;
+            return { kind: 'done', result: 'Submitted.' };
+          },
+        },
+      ],
+    });
+    const pending = () => [...approvals.rows.values()].filter((row) => row.status === 'pending');
+    return { state, approvals, engine, pending };
+  }
+
+  it('records the live control, not the words the plan used for it', async () => {
+    const { engine, pending } = page();
+    await engine.advance((await engine.create('submit')).id);
+    expect(pending()).toHaveLength(1);
+    expect(pending()[0]).toMatchObject({ reviewed: target('Submit') });
+    expect(pending()[0]!.target).toContain('Submit');
+    expect(pending()[0]!.target).toContain('school.brightspace.com/d2l/submit');
+  });
+
+  it('spends the answer and asks again when the page changed, then acts on the new answer', async () => {
+    const { engine, state, approvals, pending } = page();
+    const created = await engine.create('submit');
+    await engine.advance(created.id);
+    const first = pending()[0]!;
+
+    state.label = 'Delete';
+    const after = await engine.decideApproval(first.id, true);
+    expect(state.sent).toBe(0);
+    expect(after?.status).toBe('awaiting-approval');
+    expect(approvals.rows.get(first.id)?.consumedAt).toBeTruthy();
+    expect(pending()).toHaveLength(1);
+    const second = pending()[0]!;
+    expect(second.id).not.toBe(first.id);
+    expect(second.reviewed?.label).toBe('Delete');
+    expect(second.askedAgainBecause).toContain('Delete');
+
+    await engine.decideApproval(first.id, true);
+    expect(state.sent).toBe(0);
+
+    const done = await engine.decideApproval(second.id, true);
+    expect(done?.status).toBe('completed');
+    expect(state.sent).toBe(1);
+  });
+
+  it('shows what would be sent while the question is open, and keeps no copy after', async () => {
+    const { engine, state, approvals, pending } = page();
+    await engine.advance((await engine.create('submit')).id);
+    const first = pending()[0]!;
+    expect(first.sends).toMatchObject([{ name: 'comments', value: 'First draft' }]);
+
+    state.label = 'Delete';
+    state.draft = 'Second draft';
+    await engine.decideApproval(first.id, true);
+    expect(pending()[0]!.sends).toMatchObject([{ value: 'Second draft' }]);
+    await engine.cancel(first.workflowId);
+    expect(pending()).toEqual([]);
+    expect(JSON.stringify([...approvals.rows.values()])).not.toMatch(/First draft|Second draft/);
+  });
+
+  it('does not use an approval saved without a record of what was reviewed', async () => {
+    const { engine, state, approvals, pending } = page();
+    const created = await engine.create('submit');
+    await engine.advance(created.id);
+    const { reviewed: _reviewed, ...old } = pending()[0]!;
+    approvals.rows.set(old.id, old);
+    await engine.decideApproval(old.id, true);
+    expect(state.sent).toBe(0);
+    expect(pending()).toHaveLength(1);
+    expect(pending()[0]!.id).not.toBe(old.id);
+  });
+
+  it('asks nothing when the control cannot be reviewed', async () => {
+    const { engine, state, approvals } = page();
+    state.restricted = true;
+    const parked = await engine.advance((await engine.create('submit')).id);
+    expect(parked?.status).toBe('blocked');
+    expect(parked?.steps[0]?.error).toContain('graded attempt');
+    expect(approvals.rows.size).toBe(0);
   });
 });

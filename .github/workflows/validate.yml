@@ -15,6 +15,30 @@ permissions:
   contents: read
 
 jobs:
+  minimum-node:
+    # The oldest runtime package.json declares. A dependency that needs a newer
+    # one fails the install here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.13.0
+          cache: npm
+
+      - name: Install, refusing unsupported engines
+        run: npm ci --engine-strict
+
+      - name: Test and build
+        run: |
+          npm test
+          npm run build
+          npm run build:site
+
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -32,6 +56,10 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci
+
+      # Only what ships. A high advisory fails here until the dependency is updated.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Type check
         run: npm run typecheck
@@ -57,12 +85,20 @@ jobs:
       - name: Install test browser
         run: npx playwright install --with-deps chromium
 
+      - name: Build the public site and test its demo
+        run: |
+          npm run build:site
+          npm run test:site
+
       - name: Verify extension, agent and launcher in Chromium
         run: |
           npm run test:extension
           npm run test:agent
+          npm run test:approvals
           npm run test:popup-presence
           npm run test:coursework
+          npm run test:deadlines
+          npm run test:checklist
           npm run test:documents
 
       - name: Verify provider streaming, cancellation and recovery

@@ -1,4 +1,5 @@
 import type { TruncationReason } from '@/core/ai/types';
+import { MAX_HISTORY_CHARS, MAX_PROMPT_CHARS, fitPrompt } from '@/core/ai/budget';
 import type { Message } from '@/core/messaging';
 import {
   checklistSchema,
@@ -13,13 +14,13 @@ import {
   buildPrompt,
   composeChatPrompt,
   CHAT_LABEL,
-  deriveRequirements,
   GENERATED_LABEL,
   reviewDraft,
   summarize,
-  toRequirements,
   unsupportedClaims,
 } from '@/core/assist';
+import { applyReadings, dueFromStudent, ledgerOf, localZone, matchMentions, openReadingIds, resolveDeadline, type DeadlineResolution } from '@/core/deadlines';
+import { answerCompletion, studentStatus } from '@/core/status';
 import { explainAvailability, type LanguageModelCapability } from '@/platform/languageModel';
 import { approvalRequestSchema } from '@/core/policy';
 import { openDatabase } from '@/core/storage/db';
@@ -30,15 +31,17 @@ import { IndexedDbWorkflowStore } from '@/core/storage/workflowStore';
 import { EMPTY_PANEL_STATE, popupLauncherStateSchema, type PanelState, type PopupAction, type PopupLauncherState } from '@/core/view';
 import { createEngine } from './recovery';
 import { adapterById, resolveAdapter } from '@/core/adapters';
-import type { Course } from '@/core/domain';
+import type { Course, DateMention } from '@/core/domain';
 import { isTerminal } from '@/core/workflows';
 import { selectWorkspaceSources, workspaceOwnership, workspacePageUrl } from '@/core/workspace';
 import { sessionTitle } from '@/core/session';
 import { evaluateAssessmentContext } from '@/core/policy';
 import { withLock } from '@/platform/locks';
 import { ChromeTabs, groupTitle, type LiveTab, type TabsCapability } from '@/platform/tabs';
+import { addRequirement, reviewRequirement, saveChecklist, toggleRequirement } from './checklists';
 import { askContentScript, sendToContentScript } from './contentBridge';
 import { adoptWorkspaceTab, createOrReuseWorkspaceSession, handleSessionMessage } from './sessions';
+import { closeOwnTabs } from './workspaceEvents';
 import { buildPanelState as buildAgentPanelState, discoveryBusy } from './panelState';
 import { handleAiMessage } from './aiHandlers';
 import { providerBlockerFromError, resolveSessionProvider } from './providers';
@@ -115,6 +118,10 @@ export async function handleMessage(message: Message, tabId?: number): Promise<u
     }
     case 'correct-task':
       return handleCorrection(message);
+    case 'confirm-completion':
+      return handleConfirmCompletion(message);
+    case 'resolve-deadline':
+      return handleResolveDeadline(message);
     case 'create-note':
       return handleCreateNote(message);
     case 'build-checklist':
@@ -122,7 +129,11 @@ export async function handleMessage(message: Message, tabId?: number): Promise<u
     case 'review-draft':
       return handleReviewDraft(message);
     case 'toggle-requirement':
-      return handleToggleRequirement(message);
+      return { updated: (await toggleRequirement(message.checklistId, message.requirementId, message.done)) !== null };
+    case 'review-requirement':
+      return { checklist: await reviewRequirement(message.checklistId, message.requirementId, message.decision, message.seen) };
+    case 'add-requirement':
+      return { checklist: await addRequirement(message.checklistId, message.text) };
     case 'compose-draft':
       return handleComposeDraft(message);
     case 'model-status':
@@ -404,7 +415,40 @@ export async function forgetTab(tabId: number): Promise<void> {
 async function handleExtraction(
   message: Extract<Message, { type: 'extraction-result' }>,
 ): Promise<{ courses: number; tasks: number }> {
-  return upsertExtractedRecords(message.course ? [message.course] : [], message.tasks);
+  const result = await upsertExtractedRecords(message.course ? [message.course] : [], message.tasks.map(asObserved));
+  // The row for a link or a title has to exist before text can be matched to it.
+  if (await recordDateMentions(message.dateMentions ?? [])) await announceCourseworkChange();
+  return result;
+}
+
+/**
+ * A page can only report what it shows. Answers and corrections come from the
+ * student through the panel, so none are accepted from an extraction.
+ */
+function asObserved(task: CourseTask): CourseTask {
+  const { deadlineReadings: _readings, deadlineDecision: _decision, deadlineMoveSeenAt: _seen, undatedDue: _undated, statusReview: _review, ...observed } = task;
+  return {
+    ...observed,
+    ...(task.statusEvidence ? { statusEvidence: task.statusEvidence.filter((entry) => entry.source !== 'student') } : {}),
+    corrections: [],
+    studentEdited: false,
+  };
+}
+
+/** Adds dates found in course text to the tasks they are about. */
+async function recordDateMentions(mentions: readonly DateMention[]): Promise<boolean> {
+  if (mentions.length === 0) return false;
+  const db = await openDatabase();
+  const { records: tasks } = await new Repository(db, STORE.tasks, courseTaskSchema).all();
+  const options = { now: new Date(), timeZone: localZone() };
+  let changed = false;
+  for (const [taskId, readings] of matchMentions(mentions, tasks, options.timeZone)) {
+    await updateTask(db, taskId, (task) => {
+      changed = true;
+      return { ...applyReadings(task, readings, options), updatedAt: options.now.toISOString() };
+    });
+  }
+  return changed;
 }
 
 /** Shared W1 upsert path for page extraction and all-course discovery. */
@@ -421,9 +465,7 @@ export async function upsertExtractedRecords(incomingCourses: Course[], incoming
 
   // Observations arrive before these database writes. A content-free revision
   // wakes an open panel only after the saved coursework is ready to read.
-  if (incomingCourses.length > 0 || written > 0) {
-    await chrome.storage.session.set({ 'motion.courseworkRevision': crypto.randomUUID() });
-  }
+  if (incomingCourses.length > 0 || written > 0) await announceCourseworkChange();
 
   return { courses: incomingCourses.length, tasks: written };
 }
@@ -559,8 +601,13 @@ async function handleCorrection(
         if (typeof message.value !== 'string') return null;
         return { ...next, title: message.value, corrections: [...task.corrections, { field: 'title', originalValue: task.title, correctedValue: message.value, correctedAt: now }] };
       case 'dueIso': {
-        const value = typeof message.value === 'string' ? message.value : null;
-        return { ...next, due: { ...task.due, iso: value, confidence: 'confirmed' as const }, corrections: [...task.corrections, { field: 'due.iso', originalValue: task.due.iso, correctedValue: value, correctedAt: now }] };
+        const options = { now: new Date(now), timeZone: localZone() };
+        if (typeof message.value !== 'string') return resolveDeadline(task, { kind: 'reopen' }, options);
+        return resolveDeadline(task, {
+          kind: 'correct',
+          due: { ...task.due, iso: message.value, confidence: 'confirmed' },
+          seen: openReadingIds(ledgerOf(task).readings),
+        }, options);
       }
       case 'weight': {
         if (typeof message.value !== 'number' && message.value !== null) return null;
@@ -569,11 +616,52 @@ async function handleCorrection(
       case 'status': {
         const parsed = courseTaskSchema.shape.status.safeParse(message.value);
         if (!parsed.success) return null;
-        return { ...next, status: parsed.data, corrections: [...task.corrections, { field: 'status', originalValue: task.status, correctedValue: parsed.data, correctedAt: now }] };
+        return { ...next, ...studentStatus(task, parsed.data, now), corrections: [...task.corrections, { field: 'status', originalValue: task.status, correctedValue: parsed.data, correctedAt: now }] };
       }
     }
   });
+  if (updated) await announceCourseworkChange();
   return { updated: updated !== null };
+}
+
+/** Wakes an open panel once saved coursework is ready to read. Carries no content. */
+async function announceCourseworkChange(): Promise<void> {
+  await chrome.storage.session.set({ 'motion.courseworkRevision': crypto.randomUUID() });
+}
+
+/**
+ * Settles, or reopens, a question about a deadline. The answer is applied
+ * inside the task's own transaction, against the evidence as it stands then.
+ */
+async function handleResolveDeadline(
+  message: Extract<Message, { type: 'resolve-deadline' }>,
+): Promise<{ updated: boolean; reason?: string }> {
+  const options = { now: new Date(), timeZone: localZone() };
+  const { resolution } = message;
+  let answer: DeadlineResolution;
+  if (resolution.kind === 'correct') {
+    const due = dueFromStudent(resolution.date, resolution.time, options);
+    if (!due) return { updated: false, reason: 'That date or time does not exist. Check it and try again.' };
+    answer = { kind: 'correct', due, seen: resolution.seen };
+  } else answer = resolution;
+
+  const db = await openDatabase();
+  const updated = await updateTask(db, message.taskId, (task) => resolveDeadline(task, answer, options));
+  if (!updated) return { updated: false, reason: 'These dates have changed since you opened them. Check them again.' };
+  await announceCourseworkChange();
+  return { updated: true };
+}
+
+/** Records whether the student handed something in, if that is still the question. */
+async function handleConfirmCompletion(
+  message: Extract<Message, { type: 'confirm-completion' }>,
+): Promise<{ updated: boolean; reason?: string }> {
+  const at = new Date().toISOString();
+  const updated = await updateTask(await openDatabase(), message.taskId, (task) =>
+    answerCompletion(task, message.handedIn, message.seen, at));
+  if (!updated) return { updated: false, reason: 'Motion has read this item again since it asked. Check its status first.' };
+  await announceCourseworkChange();
+  return { updated: true };
 }
 
 /**
@@ -646,8 +734,13 @@ async function handleBuildChecklist(
     };
   }
 
-  const derived = deriveRequirements(content.instructionBlocks);
-  if (derived.length === 0) {
+  const saved = await saveChecklist(content, {
+    courseId: (await courseForUrl(content.url))?.id ?? 'unassigned',
+    taskId: message.taskId,
+    title: content.title || 'Assignment requirements',
+    now: new Date().toISOString(),
+  });
+  if (!saved) {
     return {
       checklistId: null,
       items: 0,
@@ -656,31 +749,7 @@ async function handleBuildChecklist(
     };
   }
 
-  const now = new Date().toISOString();
-  const checklistId = crypto.randomUUID();
-  const db = await openDatabase();
-  const checklists = new Repository(db, STORE.checklists, checklistSchema);
-
-  await checklists.put({
-    id: checklistId,
-    courseId: (await courseForUrl(content.url))?.id ?? 'unassigned',
-    taskId: message.taskId,
-    title: content.title || 'Assignment requirements',
-    items: toRequirements(
-      derived,
-      {
-        url: content.url,
-        pageTitle: content.title,
-        pageType: content.pageType,
-        capturedAt: content.capturedAt,
-      },
-      () => crypto.randomUUID(),
-    ),
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  return { checklistId, items: derived.length };
+  return { checklistId: saved.checklist.id, items: saved.requirements };
 }
 
 /**
@@ -699,24 +768,6 @@ async function handleReviewDraft(
 
   const review = reviewDraft(message.draft, checklist.items);
   return { review, summary: summarize(review) };
-}
-
-async function handleToggleRequirement(
-  message: Extract<Message, { type: 'toggle-requirement' }>,
-): Promise<{ updated: boolean }> {
-  const db = await openDatabase();
-  const checklists = new Repository(db, STORE.checklists, checklistSchema);
-  const checklist = await checklists.get(message.checklistId);
-  if (!checklist) return { updated: false };
-
-  await checklists.put({
-    ...checklist,
-    items: checklist.items.map((item) =>
-      item.id === message.requirementId ? { ...item, done: message.done } : item,
-    ),
-    updatedAt: new Date().toISOString(),
-  });
-  return { updated: true };
 }
 
 /**
@@ -755,7 +806,7 @@ async function handleComposeDraft(message: Extract<Message, { type: 'compose-dra
   const allNotes = await noteRepo.all();
   const relevantNotes = allNotes.records.filter((note) => note.courseId === courseId);
 
-  const composed = composeDraftPrompt({
+  const compose = (maxNoteChars: number) => composeDraftPrompt({
     kind: message.kind,
     title: message.title,
     requirements: checklist?.items ?? [],
@@ -763,18 +814,21 @@ async function handleComposeDraft(message: Extract<Message, { type: 'compose-dra
     ...(message.existingDraft ? { existingDraft: message.existingDraft } : {}),
     ...(message.studentDirection ? { studentDirection: message.studentDirection } : {}),
     ...(message.targetWords ? { targetWords: message.targetWords } : {}),
+    maxNoteChars,
   });
+  const system = compose(0).instruction;
+  const prompt = fitPrompt((noteChars) => buildPrompt(compose(noteChars)), MAX_PROMPT_CHARS - system.length);
 
   let draft: string;
   let truncated: TruncationReason | null = null;
   try {
     draft = await resolved.provider.generate({
-      system: composed.instruction,
-      messages: [{ role: 'user', content: buildPrompt(composed) }],
+      system,
+      messages: [{ role: 'user', content: prompt }],
       model: resolved.model,
       // Words are not tokens, and current models spend some of the budget
       // reasoning before they write; leave room so drafts are not cut off.
-      ...(composed.targetWords ? { maxOutputTokens: Math.max(1_024, composed.targetWords * 2) } : {}),
+      ...(message.targetWords ? { maxOutputTokens: Math.max(1_024, message.targetWords * 2) } : {}),
       onTruncated: (reason) => { truncated = reason; },
     });
   } catch (error) {
@@ -881,19 +935,22 @@ export async function handleAskAboutPage(
     };
   }
   try {
-    const prompt = composeChatPrompt({
+    const compose = (maxHistoryChars: number) => composeChatPrompt({
+      maxHistoryChars,
       pageTitle: content.title,
       pageText: content.text,
       headings: content.headings,
       question: message.question,
       history: message.history,
     });
+    const system = compose(0).instruction;
+    const fitted = fitPrompt((historyChars) => buildPrompt(compose(historyChars)), MAX_PROMPT_CHARS - system.length);
     let truncated: TruncationReason | null = null;
     const answer = model
-      ? await model.generate({ ...prompt, targetWords: 250 })
+      ? await model.generate({ ...compose(MAX_HISTORY_CHARS), targetWords: 250 })
       : await provider!.provider.generate({
-          system: prompt.instruction,
-          messages: [{ role: 'user', content: buildPrompt(prompt) }],
+          system,
+          messages: [{ role: 'user', content: fitted }],
           model: provider!.model,
           maxOutputTokens: 1_024,
           onTruncated: (reason) => { truncated = reason; },
@@ -1044,8 +1101,7 @@ export async function handleCloseWorkspace(
 
   const sessionKey = await tabs.sessionKey();
   const { groupId, tabIds } = workspaceOwnership(workflow, sessionKey);
-  const kept = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, tabIds);
-
+  const inGroup = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, tabIds);
   // A step stopped mid-way, or a failed attempt, can leave tabs Motion opened
   // but never recorded as the workspace. They were never handed to the student
   // as part of it, so they close with it. Recorded tabs are excluded here: if
@@ -1053,10 +1109,12 @@ export async function handleCloseWorkspace(
   const recorded = new Set(tabIds);
   const unrecorded = (await tabs.tabsOpenedBy(`${workflow.id}:`)).filter((id) => !recorded.has(id));
 
-  const closing = [...new Set([...kept, ...unrecorded])];
-  await tabs.close(closing);
+  // One that went to another page is the student's, wherever it is grouped.
+  const closing = [...await closeOwnTabs(inGroup, groupId, tabs), ...await closeOwnTabs(unrecorded, null, tabs)];
   const adopted = groupId === null ? [] : await tabs.adoptedTabsInGroup(groupId, workflow.title);
-  const ungrouped = adopted.filter((id) => !closing.includes(id));
+  // Asked again: the student may have moved one elsewhere while others closed.
+  const left = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, inGroup);
+  const ungrouped = [...new Set([...adopted, ...left])].filter((id) => !closing.includes(id));
   await tabs.ungroup(ungrouped);
   return { closed: closing.length, ungrouped: ungrouped.length };
 }

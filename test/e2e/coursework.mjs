@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const dist = join(root, 'dist');
@@ -69,6 +70,7 @@ try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker');
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   const panel = await context.newPage();
   async function setTheme(colorScheme) {
     await panel.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -142,7 +144,21 @@ try {
     'coursework keeps its page reader after saving materials',
     await panel.getByRole('button', { name: 'Read this page', exact: true }).isVisible(),
   );
-  await panel.getByRole('button', { name: 'Materials', exact: true }).click();
+  check(
+    'the first saved item is on the first screen, below the search',
+    await panel.evaluate(() => {
+      const top = (selector) => document.querySelector(selector).getBoundingClientRect().top;
+      const [search, item] = [top('#coursework-search'), top('ol[aria-label="Coursework"] > li, ul[aria-label="Coursework"] > li')];
+      return search < item && item < 440;
+    }),
+  );
+  const materialsFilter = panel.getByRole('button', { name: 'Materials', exact: true });
+  check('the other filters are out of the way until asked for', !(await materialsFilter.isVisible()));
+  await panel.getByLabel('Search coursework').focus();
+  await panel.keyboard.press('Tab');
+  await panel.keyboard.press('Enter');
+  check('the keyboard opens them from the search field', await materialsFilter.isVisible());
+  await materialsFilter.click();
   await until(
     () => panel.getByRole('status').innerText(),
     (text) => text.trim() === '4 items',
@@ -175,17 +191,13 @@ try {
     'quiz filter retains the tracked quiz without opening an attempt',
     await panel.getByRole('heading', { name: 'SQL Concepts Check' }).isVisible(),
   );
-  await panel.getByRole('button', { name: 'Materials', exact: true }).click();
-
-  if (screenshots) {
-    await mkdir(screenshots, { recursive: true });
-    await setTheme('light');
-    await panel.screenshot({ path: join(screenshots, 'coursework-light.png') });
-    await setTheme('dark');
-    await panel.screenshot({ path: join(screenshots, 'coursework-dark.png') });
-  }
-  if (process.env.MOTION_AXE_PATH) {
-    await panel.evaluate(readFileSync(process.env.MOTION_AXE_PATH, 'utf8'));
+  await materialsFilter.click();
+  const filterButton = panel.getByRole('button', { name: 'Filters (1 active)', exact: true });
+  check('the control counts the filters it holds', await filterButton.isVisible());
+  const axe = process.env.MOTION_AXE_PATH;
+  if (axe) await panel.evaluate(readFileSync(axe, 'utf8'));
+  const accessible = async (what) => {
+    if (!axe) return;
     for (const colorScheme of ['light', 'dark']) {
       await setTheme(colorScheme);
       const violations = await panel.evaluate(async () => {
@@ -202,11 +214,22 @@ try {
         }));
       });
       check(
-        `${colorScheme} coursework has no axe accessibility violations`,
+        `${colorScheme} coursework ${what} has no axe accessibility violations`,
         violations.length === 0 || (console.log(JSON.stringify(violations)), false),
       );
     }
+  };
+  await accessible('with its filters open');
+  await filterButton.click();
+
+  if (screenshots) {
+    await mkdir(screenshots, { recursive: true });
+    await setTheme('light');
+    await panel.screenshot({ path: join(screenshots, 'coursework-light.png') });
+    await setTheme('dark');
+    await panel.screenshot({ path: join(screenshots, 'coursework-dark.png') });
   }
+  await accessible('with its filters closed');
   await page.goto('https://example.test/blank');
   await page.bringToFront();
   await panel.getByText(/Showing saved coursework/).waitFor();
@@ -214,6 +237,7 @@ try {
     'saved resources remain usable away from the LMS',
     await panel.getByRole('heading', { name: 'Example Slides One' }).isVisible(),
   );
+  await filterButton.click();
   for (const width of [360, 180]) {
     await panel.setViewportSize({ width, height: 900 });
     check(
@@ -228,6 +252,8 @@ try {
   await panel.setViewportSize({ width: 400, height: 1050 });
   await panel.reload();
   const skip = panel.getByRole('link', { name: 'Skip to content' });
+  // The panel renders after its page has loaded; Tab before that lands on nothing.
+  await skip.waitFor({ state: 'attached' });
   await panel.keyboard.press('Tab');
   check(
     'skip link is the first keyboard stop',

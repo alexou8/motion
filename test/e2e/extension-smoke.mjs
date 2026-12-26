@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const distPath = resolve(here, '../../dist');
@@ -101,6 +102,7 @@ try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
   const extensionId = new URL(worker.url()).host;
+  await firstRunSettings(context);
   check('service worker registers from the unpacked build', Boolean(extensionId), `extension id ${extensionId}`);
 
   const workerErrors = [];
@@ -504,12 +506,12 @@ try {
   await panel.emulateMedia({ colorScheme: 'light' });
   await panel.getByLabel('Filter by course').selectOption('d2l:101');
   check('course filter narrows the week view to the selected course',
-    await panel.getByText('2 deadlines across 1 course', { exact: true }).count() === 1 &&
+    await panel.getByText(/^2 deadlines in .+, /).count() === 1 &&
     await panel.getByRole('heading', { name: 'Chapter 1 Quiz', exact: true }).count() === 1 &&
     await panel.getByRole('heading', { name: 'Discussion 1', exact: true }).count() === 1);
   await panel.getByRole('button', { name: 'List', exact: true }).click();
   check('course filter also applies to List and retains distant deadlines',
-    await panel.getByText('2 deadlines across 1 course', { exact: true }).count() === 1 &&
+    await panel.getByText(/^2 deadlines in .+, /).count() === 1 &&
     await panel.getByRole('heading', { name: 'Discussion 1', exact: true }).count() === 1 &&
     /Later/.test(await panel.innerText('body')));
   if (process.env.MOTION_CAPTURE_STORE === '1') {
@@ -747,6 +749,22 @@ try {
   await prefixPage.close();
   await headingPage.close();
   await slowPage.close();
+
+  // Zod can compile validators with `new Function`, which the extension's policy blocks and reports.
+  const blocked = [];
+  for (const name of ['sidepanel', 'options', 'popup']) {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      globalThis.motionBlocked = [];
+      addEventListener('securitypolicyviolation', (event) =>
+        globalThis.motionBlocked.push(`${event.violatedDirective} ${event.blockedURI}`));
+    });
+    await page.goto(`chrome-extension://${extensionId}/src/${name}/index.html`, { waitUntil: 'load' });
+    await page.waitForFunction(() => (document.getElementById('root')?.childElementCount ?? 0) > 0);
+    blocked.push(...(await page.evaluate(() => globalThis.motionBlocked)).map((entry) => `${name}: ${entry}`));
+    await page.close();
+  }
+  check('extension pages do not run into their own security policy', blocked.length === 0, blocked.join('; '));
 
   context.off('request', recordRequest);
   check('no request left the machine except to the synthetic LMS', offMachine.length === 0, offMachine.slice(0, 3).join(', '));

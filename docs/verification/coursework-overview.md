@@ -100,6 +100,8 @@ claim of complete accessibility conformance.
 ## Screenshots
 
 The screenshots below come from the production extension using invented data.
+They were retaken on 2026-12-25, after the course, status and type filters moved
+behind one control.
 
 ![Light coursework view with synthetic lecture materials](screenshots/coursework-light.png)
 

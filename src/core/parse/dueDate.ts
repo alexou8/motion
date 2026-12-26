@@ -85,7 +85,7 @@ function parseDateParts(text: string): { parts: DateParts | null; confidence: Co
   }
 
   const monthFirst = text.match(
-    /\b(January|Jan(?:uary)?|February|Feb(?:ruary)?|March|Mar(?:ch)?|April|Apr(?:il)?|May|June|Jun(?:e)?|July|Jul(?:y)?|August|Aug(?:ust)?|September|Sept?(?:ember)?|October|Oct(?:ober)?|November|Nov(?:ember)?|December|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,)?(?:\s+(\d{4}))?\b/i,
+    /\b(January|Jan(?:uary)?|February|Feb(?:ruary)?|March|Mar(?:ch)?|April|Apr(?:il)?|May|June|Jun(?:e)?|July|Jul(?:y)?|August|Aug(?:ust)?|September|Sept?(?:ember)?|October|Oct(?:ober)?|November|Nov(?:ember)?|December|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,)?(?:\s+(\d{4}))?\b/i,
   );
   if (monthFirst) {
     const [, monthText, dayText, yearText] = monthFirst;
@@ -99,7 +99,7 @@ function parseDateParts(text: string): { parts: DateParts | null; confidence: Co
   }
 
   const dayFirst = text.match(
-    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|Jan(?:uary)?|February|Feb(?:ruary)?|March|Mar(?:ch)?|April|Apr(?:il)?|May|June|Jun(?:e)?|July|Jul(?:y)?|August|Aug(?:ust)?|September|Sept?(?:ember)?|October|Oct(?:ober)?|November|Nov(?:ember)?|December|Dec(?:ember)?)(?:,)?(?:\s+(\d{4}))?\b/i,
+    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(January|Jan(?:uary)?|February|Feb(?:ruary)?|March|Mar(?:ch)?|April|Apr(?:il)?|May|June|Jun(?:e)?|July|Jul(?:y)?|August|Aug(?:ust)?|September|Sept?(?:ember)?|October|Oct(?:ober)?|November|Nov(?:ember)?|December|Dec(?:ember)?)\.?(?:,)?(?:\s+(\d{4}))?\b/i,
   );
   if (dayFirst) {
     const [, dayText, monthText, yearText] = dayFirst;
@@ -135,14 +135,14 @@ function parseClock(text: string): ClockParts {
   const isoTime = text.match(/(?<=\d)T([01]\d|2[0-3]):([0-5]\d)/);
   if (isoTime) return { hour: Number(isoTime[1] ?? 0), minute: Number(isoTime[2] ?? 0), timeAssumed: false };
 
-  const meridiem = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\b/i);
+  const meridiem = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(a|p)\.?m\b/i);
   if (meridiem) {
     const [, hourText, minuteText, periodText] = meridiem;
     let hour = Number(hourText ?? 0);
     const minute = Number(minuteText ?? 0);
     const period = (periodText ?? '').toUpperCase();
-    if (period === 'PM' && hour < 12) hour += 12;
-    if (period === 'AM' && hour === 12) hour = 0;
+    if (period === 'P' && hour < 12) hour += 12;
+    if (period === 'A' && hour === 12) hour = 0;
     if (hour <= 23 && minute <= 59) return { hour, minute, timeAssumed: false };
   }
 
@@ -151,6 +151,9 @@ function parseClock(text: string): ClockParts {
     return { hour: Number(twentyFourHour[1] ?? 0), minute: Number(twentyFourHour[2] ?? 0), timeAssumed: false };
   }
 
+  if (/\b(?:at|by|before)\s+(?:12\s+)?noon\b/i.test(text)) return { hour: 12, minute: 0, timeAssumed: false };
+
+  // "Midnight" is left as a date: it is written for both ends of a day.
   // A date-only value is anchored at local midnight; retaining `timeAssumed`
   // prevents that implementation anchor from being presented as exact.
   return { hour: 0, minute: 0, timeAssumed: true };
@@ -167,6 +170,13 @@ function parseOffset(value: string): number | null {
   const minutes = Number(minutesText || 0);
   if (hours > 23 || minutes > 59) return null;
   return sign * (hours * 60 + minutes);
+}
+
+/** Minutes from UTC for a zone this parser recorded as an offset or an abbreviation, or null for a named zone. */
+export function fixedOffsetOf(timeZone: string): number | null {
+  if (Object.hasOwn(ZONE_OFFSETS, timeZone)) return ZONE_OFFSETS[timeZone] ?? null;
+  const offset = /^UTC([+-]\d{1,2}(?::?\d{2})?)$/.exec(timeZone)?.[1];
+  return offset === undefined ? null : parseOffset(offset);
 }
 
 /**
@@ -252,9 +262,15 @@ function localDateToInstant(parts: DateParts, clock: ClockParts, zone: ZoneParts
   try {
     let instant = localAsUtc - zoneOffsetAt(localAsUtc, zone.timeZone) * 60_000;
     instant = localAsUtc - zoneOffsetAt(instant, zone.timeZone) * 60_000;
-    const actual = formatParts(new Date(instant), zone.timeZone);
-    if (actual.year !== parts.year || actual.month !== parts.month || actual.day !== parts.day || actual.hour !== clock.hour || actual.minute !== clock.minute) return null;
-    return instant;
+    const matches = (candidate: number): boolean => {
+      const actual = formatParts(new Date(candidate), zone.timeZone);
+      return actual.year === parts.year && actual.month === parts.month && actual.day === parts.day
+        && actual.hour === clock.hour && actual.minute === clock.minute;
+    };
+    if (!matches(instant)) return null;
+    // When clocks go back an hour repeats. Nothing on the page says which one
+    // was meant, and for a deadline the earlier one is the safe reading.
+    return matches(instant - 3_600_000) ? instant - 3_600_000 : instant;
   } catch {
     return null;
   }
@@ -316,6 +332,23 @@ export function parseDueDate(raw: string, now: Date, timeZone: string): DueDate 
     timeAssumed: clock.timeAssumed,
     confidence,
   };
+}
+
+const MONTH_WORD =
+  '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
+const DATE_PATTERN = new RegExp(
+  [
+    '(?<!\\d)\\d{4}-\\d{1,2}-\\d{1,2}(?!\\d)(?:T[\\d:.]+(?:Z|[+-]\\d{2}:?\\d{2})?)?',
+    `\\b${MONTH_WORD}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4}\\b)?`,
+    `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_WORD}\\b(?:\\.?,?\\s+\\d{4}\\b)?`,
+    '\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b',
+  ].join('|'),
+  'gi',
+);
+
+/** Every date this parser recognises in `text`, as written and in order. */
+export function datesIn(text: string): string[] {
+  return Array.from(text.matchAll(DATE_PATTERN), (match) => match[0]);
 }
 
 export const dueDateFromText = parseDueDate;

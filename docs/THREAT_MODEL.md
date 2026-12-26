@@ -119,7 +119,42 @@ the tab navigates between the worker's check and the content script's reply
 
 Brightspace controls may live inside nested open shadow roots. Snapshot discovery
 visits at most 50,000 elements and retains the existing descriptor limit; it
-does not traverse closed roots or iframe documents. Labels resolve in the
+does not traverse closed roots or iframe documents.
+
+Reading dates does look inside same-origin frames, because Brightspace shows
+content topics in one. Each frame is first assessed on its own address, title
+and text, and one that shows an attempt contributes nothing. A page that embeds
+an attempt is then restricted as a whole, for reading and acting alike: both ask
+`assessPage`. A frame whose content came with the page (`srcdoc`, `about:blank`)
+has no route of its own, so its text always counts, even on a listing page. A
+sandboxed one is judged by its markup, and so are the frames in that markup. Up to
+200 frames, 8 levels deep, are checked each time; a page with more is restricted,
+because an attempt could be in the rest. `object` and `embed` are not followed.
+— *Mitigated (`src/core/adapters/frames.test.ts`)*
+
+What the student is writing on a page is never read as course text. The rule is in
+the text readers every adapter and the actor share (`src/core/adapters/dom.ts`), so
+it covers titles, headings, control labels, tasks and dates as well as the page
+text, and a link written into an editor is not offered as a control. An address
+that stands in for a missing title loses its query, which can hold a typed search.
+The assessment check alone reads drafts, and keeps nothing. Motion cannot tell when
+a page copies a draft out of its editor, for example into a preview or a control's
+own label. — *Mitigated (`src/content/studentText.test.ts` reads the finished chat
+and agent prompts; `src/core/adapters/dom.test.ts`,
+`src/core/adapters/d2lDateMentions.test.ts`)*
+
+Versions up to 0.1.2 did read drafts as page text, and what they stored is still on
+the device. Every reading records the rules it was made by. Titles, link names and
+page excerpts read by older rules are kept for the student but not sent to a model;
+the prompt names the page as one to read again. A task keeps its title there when the
+student wrote it or it came from Brightspace's own data, and is otherwise called
+untitled (`src/core/agent/sendable.ts`). Not covered: a title quoted in an earlier
+message of the same conversation, in a saved note or in a checklist item is sent with
+that text, and so are the title and goal of a session started from the toolbar on such
+a page, and the id of a task that was made from its title. — *Mitigated for stored titles and excerpts
+(`src/core/agent/earlierVersions.test.ts`, `src/background/capabilities.test.ts`)*
+
+Labels resolve in the
 control's own root and through rendered slots. Visibility follows the composed
 ancestor chain, including slot wrappers and hosts, so hidden or inert controls
 are excluded. Before acting, a handle must still belong to the same document
@@ -190,6 +225,72 @@ closed. — *Mitigated (`src/core/policy/policy.test.ts`,
 `src/core/workflows/engine.test.ts`)*. The target digest is an integrity check,
 not protection against compromise of the privileged extension context.
 
+A page can also change after the student has read the dialog. The approval
+therefore carries a fingerprint of the control and of what pressing it would
+send. One reading, `capture` in `src/content/submission.ts`, supplies both the
+fingerprint and the list the student reads. It is taken when the student is
+asked and again in the same turn as the click, and covers:
+
+- the page, its item identifiers, the control and its label;
+- the destination after the document's base address, with its query, and the
+  method, window and encoding, honouring the button's own overrides;
+- the entries the browser builds from `FormData(form, submitter)`, so disabled
+  fields and fieldsets, form owners, `formdata` handlers and the button's own
+  value follow the browser's rules;
+- every field's state, whether or not it would be sent, including editors in
+  same-origin frames and open shadow roots, and what the components in an editor
+  draw in open shadow roots. A closed shadow root cannot be read.
+
+Building the entries runs the page's own `formdata` handlers, so they are built
+twice and the destination, method, window, encoding and button are read before
+and after. A reading that does not agree with itself is not used, and every other
+check comes after it. A difference voids the approval and asks again.
+
+The dialog shows the destination and contents read at that moment, never the
+older plan. It lists every answer the student can see, however many, warns when
+the list is long, and counts what the page keeps hidden. A form with more than
+200 answers is refused. A value is shown only when a control on show holds it
+and no hidden, password or out-of-sight field shares the name. An editor is shown
+by the text that can be read in it, frames included, with a mention when it holds
+more. On show means at least half of the field, or of each line of an editor's
+text, is on screen or can be scrolled to, and nothing on the way hides, fades,
+clips, contains or masks it (`src/content/visibility.ts`). Where that cannot be told, the
+value is not shown. It does not cover a field with something drawn over it, or
+text in the colour of its background. An attached file's name is always shown.
+
+A click travels up, and a label presses its control, so an element that would
+press another button or link is not offered and not pressed: that control is
+(`src/content/activation.ts`). A closed shadow root around it cannot be seen.
+
+Where a press leads is checked by one rule for links and forms
+(`src/content/destinations.ts`), when the student is asked and again right before
+every press that follows a link or sends a form, whether or not a question came
+first. Motion refuses an address that is not HTTPS, one the adapter knows as an
+attempt, and a sign-out, delete, remove or withdraw path unless it is posted, which
+always waits for the student. It refuses a form that sends to a different item than
+its page, by the adapter's identifiers in the path as well as the query
+(`src/core/adapters/d2lIdentifiers.ts`), and one that leaves the site unless the
+student was shown it. A form sent in the address (`GET`) is judged by the query its
+fields make, which replaces the one it names; the dialog shows that address without
+its query and lists the fields. A button that submits is reported to the worker as
+one, so it is never charged as a harmless click. — *Mitigated
+(`src/content/actor.test.ts`, `npm run test:agent`; `npm run test:approvals`
+changes random forms in Chromium and compares what is sent with what was
+approved)*
+
+What remains possible:
+
+- A control that submits only through the page's own script, such as a styled
+  `div`, does not say where it leads, so only what it is and says can be checked.
+- The page's own scripts run during the click. They can change data in `click`,
+  `submit` or `formdata` handlers after the check, for example by answering
+  differently only on the last of several builds, or send something else with
+  `fetch`. A hostile course page could always do this; Motion cannot see it.
+- A file is compared by name, type, size and time, not by its bytes.
+- An editor in a cross-origin frame cannot be read. The dialog says so.
+- Reloading the page always asks again. The digest is keyed per page load so a
+  short value cannot be guessed from it; it is not a signature.
+
 ## T7 — Concurrent execution of the same workflow
 
 Messages, alarms and startup recovery can all observe the same queued workflow
@@ -238,10 +339,12 @@ the workflow persists and resumes only once the outcome is known. — *Planned*
 
 Runtime dependencies are React, Zod, clsx, tailwind-merge, fflate and PDF.js,
 including their bundled runtime components. The lockfile is
-committed, `npm audit` reports zero vulnerabilities, and no remote code is
-loaded at runtime, so a compromised *build* dependency cannot reach users
-without a rebuild and reload. — *Partially mitigated*; automated dependency
-review is *Planned*.
+committed, `npm audit --omit=dev` reports zero vulnerabilities, and no remote
+code is loaded at runtime, so a compromised *build* dependency cannot reach
+users without a rebuild and reload. CI fails when that audit lists a high or
+critical advisory. It runs with the build, so an advisory published later shows
+only at the next run. Build and test tools are not covered, and some have open
+advisories. — *Partially mitigated*; automated dependency review is *Planned*.
 
 ## T12 — Attaching data to the wrong course after re-extraction
 
@@ -274,7 +377,11 @@ yet exercised in a real browser)*
 
 Tabs Motion opens carry a `motion_op` query parameter so they can be recognised
 after a worker restart. That parameter is sent to the LMS with the request. It
-is an opaque operation id and carries no student data. — *Accepted*
+is an opaque operation id and carries no student data. It is not evidence of
+ownership: a link can carry it onward. The first load of a tab Motion opened is
+recognised by a separate record of where that tab was sent, used once. Any later
+navigation makes the tab the student's. — *Mitigated
+(`src/background/workspaceEvents.test.ts`)*
 
 ## T14 — Acting on tabs Motion does not own
 
@@ -303,6 +410,31 @@ session storage before the tab is created. Chrome restores tabs with their
 URLs after a browser restart, `motion_op` marker included, but clears session
 storage — so a restored tab is never adopted, grouped, or later closed as
 Motion's. — *Mitigated (`src/platform/tabs.ts`, unit-tested)*
+
+The first load of an opened tab is Motion's own only when it is the page Motion
+asked for, by course and item. That record is used up once, under a browser lock,
+so two loads reported together cannot both claim it. Anything later belongs to
+the student. Chrome can report either before the workspace has recorded the tab, so
+the outcome is kept with the tab. Recording ownership looks it up afterwards, and so
+does everything that closes tabs.
+
+A later navigation of Motion's own is recorded the same way: with the address it
+asked for, dropped when Chrome refuses it or the tab stays where it was, and void
+after two minutes, because Chrome reports nothing for a download. A redirect to
+the same item keeps the tab. A redirect anywhere else, such as a sign-in page,
+looks exactly like the student getting there first, and telling them apart needs a
+permission Motion does not ask for. The tab leaves the workspace: Motion does not
+close it, read it or act in it until the student adds it again, and the activity log
+says so. A tab the student navigated later stays in the workspace as theirs, where
+Motion may read it but not close it or send it elsewhere. — *Mitigated
+(`src/background/workspaceEvents.test.ts`, `src/background/redirectedTab.test.ts`,
+`src/platform/tabs.test.ts`)*
+
+Tabs are looked at and closed one at a time, each right before its own close, so one
+the student takes over while the others close is left open. Residual: Chrome has no
+"close if unchanged", so a tab that moves between that look and the close, or whose
+move Chrome has not reported yet, is still closed. — *Accepted
+(`src/background/redirectedTab.test.ts`)*
 
 Residual: a tab whose creation is already in flight when the student closes
 the workspace can outlive the close, ungrouped. And if the worker dies between
@@ -408,7 +540,9 @@ unit tests; browser end-to-end coverage is in progress*
 ## T19 — Stale approval replay after resume
 
 Approvals are target-bound, single-use, expire after two minutes, and are
-checked immediately before dispatch. Recovery clears or revalidates pending
+checked immediately before dispatch. The two minutes run from the student's
+answer, so a record that claims a later expiry gains nothing, and one that does not
+say when it was answered lapses and is asked again. Recovery clears or revalidates pending
 work rather than treating resume as fresh consent. Parameter binding and atomic
 consumption remain a follow-up where not yet implemented. — *Partially
 mitigated*
@@ -438,9 +572,11 @@ not claimed*
 Local mode stays local. Cloud mode names the selected provider and requires
 disclosure acceptance before sending the student's message, session plan/state
 labels, relevant notes, and bounded excerpts from pages read for the session.
-Each source excerpt is capped at 8,000 characters. Selected page/note context
-has a 24,000-character text budget, and the complete agent system prompt has
-its own 24,000-character cap; bounded conversation history is additional. Excluded
+Each source excerpt is capped at 8,000 characters and one whole request,
+instructions and conversation included, at 24,000. The conversation gets at most
+8,000 of those. Callers trim to fit, and the cloud adapters refuse anything
+longer before it is sent (`src/core/ai/budget.ts`). They count the finished
+request, including any line the adapter adds. Excluded
 sources are omitted from direct source context; earlier notes/conversation may
 still contain their material. There is no Motion proxy, telemetry, or silent provider
 fallback. — *Mitigated in design*

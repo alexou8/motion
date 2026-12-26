@@ -8,6 +8,14 @@ const hosts = [
   'https://mylearningspace.wlu.ca/*',
 ];
 
+/**
+ * Every spelling of the web demo's names: its reserved host, its globals and
+ * its placeholder extension id. The demo loosens the LMS host allowlist, so
+ * none of it may ship. `scripts/site.test.mjs` checks that this still matches
+ * the real demo build.
+ */
+export const DEMO_MARKER = /motion[-_]?demo|(?:^|[/\\])(?:demo|demo-assets|website)[/\\]/i;
+
 /** Fail closed before uploading an accidentally repackaged development build. */
 export function verifyStorePackage(directory, version) {
   const root = resolve(directory);
@@ -108,6 +116,10 @@ export function verifyStorePackage(directory, version) {
       ) {
         throw new Error(`Development file in store package: ${rel}`);
       }
+      if (DEMO_MARKER.test(`${rel}${stat.isDirectory() ? '/' : ''}`))
+        throw new Error(`Web demo file in store package: ${rel}`);
+      if (!stat.isDirectory() && DEMO_MARKER.test(readFileSync(path, 'latin1')))
+        throw new Error(`Web demo code in store package: ${rel}`);
       if (stat.isDirectory()) walk(path);
       else if (/\.(?:html|js)$/.test(path)) {
         const source = readFileSync(path, 'utf8');

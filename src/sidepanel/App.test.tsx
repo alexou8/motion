@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../core/policy';
 import type { CourseTask, Course } from '../core/domain';
+import { applyReadings, ledgerOf, resolveDeadline } from '../core/deadlines';
 import type { AgentSession } from '../core/session/types';
 import { EMPTY_PANEL_STATE, type PanelState } from '../core/view/state';
 import { App } from './App';
@@ -264,9 +265,52 @@ describe('Home', () => {
     expect(screen.getByText('Source text: Thursday, maybe at noon')).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /Synthetic assignments.*lms\.example\.test/ }),
-    ).toHaveAttribute('href', task.provenance.sourceUrl);
+    ).toHaveAttribute(
+      'href',
+      `${task.provenance.sourceUrl}#:~:text=Thursday%2C%20maybe%20at%20noon`,
+    );
     expect(screen.getByText('CP363 · Assignment 2')).toBeInTheDocument();
     expect(screen.getByText('Needs you · 1')).toBeInTheDocument();
+  });
+
+  it('shows the page wording and parser confidence behind a deadline on demand', async () => {
+    const user = userEvent.setup();
+    const certain: CourseTask = {
+      ...task,
+      due: {
+        iso: '2026-09-18T03:59:00.000Z',
+        raw: 'Due on Sep 17, 2026 11:59 PM EDT',
+        zoneEvidence: 'explicit',
+        timeAssumed: false,
+        confidence: 'high',
+        lastObservedAt: NOW.toISOString(),
+      },
+    };
+    render(<App bridge={bridgeFor(state({ tasks: [certain] }))} now={NOW} />);
+    expect(screen.getByText('1 deadline in TEST 101, read just now')).toBeInTheDocument();
+    await user.click(screen.getByText('How Motion read this date'));
+    expect(screen.getByText('“Due on Sep 17, 2026 11:59 PM EDT”')).toBeVisible();
+    expect(screen.getByText('High: the page stated the date, time and zone')).toBeVisible();
+    expect(screen.getByText('just now from lms.example.test')).toBeVisible();
+  });
+
+  it('links a date to the page that stated it, and quotes no page for the student’s own', async () => {
+    const options = { now: NOW, timeZone: 'America/Toronto' };
+    const syllabus = { ...task.provenance, sourceUrl: 'https://lms.example.test/syllabus', pageTitle: 'Synthetic syllabus', pageType: 'content-topic' as const };
+    const due = (iso: string, raw: string) =>
+      ({ iso, raw, zoneEvidence: 'explicit' as const, timeAssumed: false, confidence: 'high' as const, lastObservedAt: NOW.toISOString() });
+    const listed = { ...task, due: due('2026-09-25T03:59:00.000Z', 'Due Sep 24'), deadlineReadings: undefined };
+    const both = applyReadings(listed, [{
+      source: 'content', channel: 'content:syllabus', role: 'due', standing: 'observed', due: due('2026-09-18T03:59:00.000Z', 'A2 is due Sep 17'), provenance: syllabus,
+    }], options);
+    const { rerender } = render(<App bridge={bridgeFor(state({ tasks: [both] }))} now={NOW} />);
+    const link = () => screen.getAllByRole('link', { name: /Synthetic/ }).at(-1)!;
+    expect(link()).toHaveAttribute('href', `${syllabus.sourceUrl}#:~:text=A2%20is%20due%20Sep%2017`);
+
+    const own = resolveDeadline(both, { kind: 'correct', due: due('2026-09-20T03:59:00.000Z', 'Set by you'), seen: ledgerOf(both).readings.map(({ id }) => id) }, options)!;
+    rerender(<App key="own" bridge={bridgeFor(state({ tasks: [own] }))} now={NOW} />);
+    expect(screen.getByText('You set this date.')).toBeInTheDocument();
+    expect(link()).toHaveAttribute('href', task.provenance.sourceUrl);
   });
 
   it('renders a moved date with visible and accessible text', () => {
@@ -388,13 +432,33 @@ describe('Home', () => {
     );
     await user.selectOptions(screen.getByLabelText('Filter by course'), otherCourse.id);
     expect(screen.queryByText(task.title)).not.toBeInTheDocument();
-    expect(screen.getByText('1 deadline across 1 course')).toBeInTheDocument();
+    expect(screen.getByText(/^1 deadline in /)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Week$/ }));
     expect(screen.getByText('Synthetic final project')).toBeInTheDocument();
     expect(screen.queryByText(task.title)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Filter by course'), '');
     expect(screen.getByText(task.title)).toBeInTheDocument();
     expect(screen.getByText('Synthetic final project')).toBeInTheDocument();
+  });
+
+  it('counts and marks a date by what its sources say together, in both views', async () => {
+    const user = userEvent.setup();
+    const due = { iso: '2026-09-18T16:00:00.000Z', raw: 'Due Sep 18, 2026 12:00 PM', zoneEvidence: 'assumed-local' as const, timeAssumed: false, confidence: 'high' as const, lastObservedAt: NOW.toISOString() };
+    const row = (id: string, ...sources: ('assignment-page' | 'calendar')[]) => applyReadings(
+      { ...task, id, title: `Synthetic ${id}`, due: { ...task.due, iso: null, raw: '' }, deadlineReadings: [] },
+      sources.map((source) => ({ source, channel: source, role: 'due' as const, standing: 'observed' as const, due, provenance: task.provenance })),
+      { now: NOW, timeZone: 'America/Toronto' },
+    );
+    const { container } = render(<App bridge={bridgeFor(state({ tasks: [row('agreed', 'assignment-page', 'calendar'), row('alone', 'calendar')] }))} now={NOW} />);
+    const items = () => [...container.querySelectorAll('li')].filter((item) => item.textContent?.includes('Synthetic '));
+    const marked = (name: string) => items().find((item) => item.textContent?.includes(name))?.textContent ?? '';
+    expect(marked('Synthetic agreed')).not.toMatch(/needs review/i);
+    expect(marked('Synthetic alone')).toMatch(/needs review/i);
+
+    await user.click(screen.getByRole('button', { name: /Coursework/ }));
+    expect(screen.getByText('Date needs review', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1');
+    expect(marked('Synthetic agreed')).not.toMatch(/needs review/i);
+    expect(marked('Synthetic alone')).toMatch(/needs review/i);
   });
 
   it('keeps uncertain dates in Needs review when switching to Week', async () => {
@@ -652,6 +716,57 @@ describe('SessionView', () => {
     });
   });
 
+  it('shows where a reviewed control sends now, never the step it was planned from', async () => {
+    const user = userEvent.setup();
+    const reviewed = {
+      request: 'click' as const, origin: 'https://school.brightspace.com', page: 'p', role: 'button' as const, tag: 'button',
+      label: 'Submit', destination: 'https://school.brightspace.com/d2l/submit?db=12', contents: 'digest',
+    };
+    render(<App bridge={bridgeFor(withSession({ approvals: [{
+      ...approval,
+      target: '\u201cSubmit\u201d, which sends to school.brightspace.com/d2l/submit?db=12',
+      payload: { url: 'https://school.brightspace.com/d2l/submit?db=11' },
+      reviewed,
+      sends: [
+        { name: 'comments', kind: 'text', value: 'My report', length: 9_000 },
+        { name: 'token', kind: 'hidden', value: '' },
+      ],
+    }] }))} now={NOW} />);
+
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('db=12');
+    expect(dialog).not.toHaveTextContent('db=11');
+    const sent = within(dialog).getByRole('region', { name: 'What it sends' });
+    expect(sent).toHaveTextContent('My report\u2026 (9000 characters in all)');
+    expect(sent).toHaveTextContent('A value the page keeps hidden');
+    expect(sent).toHaveTextContent('1 item you can check and 1 value the page keeps hidden');
+    expect(sent).not.toHaveTextContent('long list');
+  });
+
+  it('lists every answer of a long form first, warns about its length and counts the rest', async () => {
+    const user = userEvent.setup();
+    render(<App bridge={bridgeFor(withSession({ approvals: [{
+      ...approval,
+      reviewed: {
+        request: 'click' as const, origin: 'https://school.brightspace.com', page: 'p', role: 'button' as const, tag: 'button',
+        label: 'Submit', destination: 'https://school.brightspace.com/d2l/submit?db=12', contents: 'digest',
+      },
+      sends: [
+        { name: 'state', kind: 'hidden', value: '' },
+        ...Array.from({ length: 45 }, (_, index) => ({ name: `answer${index}`, kind: 'text' as const, value: `Answer ${index}` })),
+      ],
+      sendsMore: 41,
+    }] }))} now={NOW} />);
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    const sent = within(screen.getByRole('dialog')).getByRole('region', { name: 'What it sends' });
+    expect(sent).toHaveTextContent('45 items you can check and 42 values the page keeps hidden');
+    expect(sent).toHaveTextContent('Scroll through all of it before you confirm');
+    expect(sent).toHaveTextContent('And 41 more hidden values');
+    const terms = within(sent).getAllByRole('term').map((term) => term.textContent);
+    expect(terms.slice(0, 45)).toEqual(Array.from({ length: 45 }, (_, index) => `answer${index}`));
+  });
+
   it('sends stop-generation while streaming', async () => {
     const user = userEvent.setup();
     const commands: MotionCommand[] = [];
@@ -900,6 +1015,96 @@ describe('session blockers', () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe('checklist artifact', () => {
+  const requirement = {
+    id: 'requirement-1',
+    text: 'Cite at least three sources.',
+    done: false,
+    manual: false,
+    provenance: { ...task.provenance, strategy: 'requirement:constraint' },
+  };
+  const checklist = {
+    id: 'checklist-1',
+    courseId: course.id,
+    taskId: task.id,
+    title: 'Assignment 2 checklist',
+    items: [requirement],
+    createdAt: NOW.toISOString(),
+    updatedAt: NOW.toISOString(),
+  };
+
+  function renderWith(request: NonNullable<MotionBridge['request']>) {
+    render(
+      <App
+        bridge={{ ...bridgeFor(state({ activeSession: session, tasks: [task] })), request }}
+        now={NOW}
+      />,
+    );
+  }
+
+  it('opens the saved checklist, links each item to its sentence and saves a tick', async () => {
+    const user = userEvent.setup();
+    const commands: MotionCommand[] = [];
+    renderWith((async (command: MotionCommand) => {
+      commands.push(command);
+      return { ok: true, data: command.type === 'get-checklist' ? checklist : { updated: true } };
+    }) as NonNullable<MotionBridge['request']>);
+
+    const item = await screen.findByLabelText(requirement.text);
+    expect(screen.getByRole('link', { name: /Find in Synthetic assignments/ })).toHaveAttribute(
+      'href',
+      `${task.provenance.sourceUrl}#:~:text=Cite%20at%20least%20three%20sources.`,
+    );
+    await user.click(item);
+    await waitFor(() => expect(item).toBeChecked());
+    expect(commands).toEqual([
+      { type: 'get-checklist', checklistId: 'checklist-1' },
+      {
+        type: 'toggle-requirement',
+        checklistId: 'checklist-1',
+        requirementId: 'requirement-1',
+        done: true,
+      },
+    ]);
+  });
+
+  it('shows the current wording when an answer was about an older one', async () => {
+    const user = userEvent.setup();
+    const changed = (text: string) => ({
+      ...checklist,
+      items: [{ ...requirement, text, change: { kind: 'reworded', previousText: 'Cite two.', noticedAt: NOW.toISOString(), reviewed: false } }],
+    });
+    let reads = 0;
+    renderWith((async (command: MotionCommand) =>
+      command.type === 'get-checklist'
+        ? { ok: true, data: changed(reads++ === 0 ? 'Cite three.' : 'Cite five.') }
+        : { ok: true, data: { checklist: null } }) as NonNullable<MotionBridge['request']>);
+    await user.click(await screen.findByRole('button', { name: /Got it/ }));
+    expect(await screen.findByLabelText('Cite five.')).toBeInTheDocument();
+    expect(screen.getByText(/changed after you opened it/)).toBeVisible();
+  });
+
+  it('says so when the checklist is gone', async () => {
+    renderWith(async () => ({ ok: false, code: 'invalid-response', message: 'missing' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not open this checklist/);
+  });
+});
+
+it('asks for a fresh confirmation even when the stored tier claims less', async () => {
+  const user = userEvent.setup();
+  render(
+    <App
+      bridge={bridgeFor(
+        state({ activeSession: session, approvals: [{ ...approval, tier: 'configurable' }] }),
+      )}
+      now={NOW}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: 'Allow once' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Review' }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
 });
 
 describe('approval decline', () => {

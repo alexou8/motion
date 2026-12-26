@@ -34,9 +34,9 @@ export function openDatabase(
         return;
       }
       const from = event.oldVersion;
-      // Replay only the steps this database has not seen.
+      // Replay only the steps between this database and the version asked for.
       for (const migration of MIGRATIONS) {
-        if (migration.version > from) migration.apply(db, transaction);
+        if (migration.version > from && migration.version <= version) migration.apply(db, transaction);
       }
     };
 

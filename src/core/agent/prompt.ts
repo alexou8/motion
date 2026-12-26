@@ -1,9 +1,13 @@
+import { canonicalUrl } from '../adapters/dom';
+import { MAX_PROMPT_CHARS } from '../ai/budget';
 import { buildLayeredPrompt, type UntrustedItem } from '../ai/prompt';
 import { composeDraftPrompt, buildPrompt as buildComposePrompt, type ComposeInput } from '../assist/compose';
 import type { AgentSession } from '../session';
 import type { DeadlineBuckets } from '../view/deadlines';
 import { TOOL_CATALOGUE } from './tools';
 import type { RefTables } from './refs';
+import { leavesOutDrafts } from '../domain';
+import { isSendable, sendableTitle } from './sendable';
 
 /**
  * Assembles the four-section agent prompt (VISION §20, §21; ARCH D1) for a
@@ -11,7 +15,6 @@ import type { RefTables } from './refs';
  * can never forge a section header or escape its fence.
  */
 
-const MAX_PROMPT_CHARS = 24_000;
 const MAX_PAGE_CONTENT_CHARS = 6_000;
 const MAX_TRUSTED_STATE_CHARS = 6_000;
 const TRUNCATION_MARKER = '\n…[truncated]';
@@ -48,6 +51,8 @@ export interface BuildAgentPromptInput {
   policyNotes?: string[];
   /** Bounded page/note excerpts selected for this step. Always untrusted. */
   stepContext?: UntrustedItem[];
+  /** What the rest of the request leaves for the prompt. */
+  maxChars?: number;
 }
 
 function summarizeTrustedState(input: BuildAgentPromptInput): string {
@@ -78,6 +83,8 @@ function summarizeTrustedState(input: BuildAgentPromptInput): string {
   if (includedSources.length > 0) {
     lines.push('Known sources (sourceRef):');
     for (const [ref] of includedSources) lines.push(`  - ${ref}`);
+    const unsent = includedSources.filter(([, source]) => !isSendable(source)).map(([ref]) => ref);
+    if (unsent.length > 0) lines.push(`Read by an earlier version, so not included until the page is read again: ${unsent.join(', ')}`);
   }
   if (input.refs.noteByRef.size > 0) {
     lines.push('Known notes (noteRef):');
@@ -103,13 +110,15 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
 
   if (input.pageContent) {
     items.push({
-      label: `page: ${input.pageContent.title || input.pageContent.url}`,
+      label: `page: ${input.pageContent.title || canonicalUrl(input.pageContent.url)}`,
       text: truncate(input.pageContent.text, MAX_PAGE_CONTENT_CHARS),
     });
   }
 
   if (input.refs.linkByRef.size > 0) {
-    const titles = [...input.refs.linkByRef.values()].map((link) => link.to.title ?? '').filter(Boolean);
+    const titles = [...input.refs.linkByRef]
+      .filter(([, link]) => link.to.title && leavesOutDrafts(link.provenance.extractionVersion))
+      .map(([ref, link]) => `${ref}: ${link.to.title}`);
     if (titles.length > 0) items.push({ label: 'link titles', text: titles.join('\n') });
   }
 
@@ -121,15 +130,14 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
   }
 
   if (input.refs.sourceByRef.size > 0) {
-    const titles = [...input.refs.sourceByRef.values()]
-      .filter((source) => !source.excluded)
-      .map((source) => source.title)
-      .filter(Boolean);
+    const titles = [...input.refs.sourceByRef]
+      .filter(([, source]) => source.title && isSendable(source))
+      .map(([ref, source]) => `${ref}: ${source.title}`);
     if (titles.length > 0) items.push({ label: 'source titles', text: titles.join('\n') });
   }
 
   for (const [ref, task] of input.refs.taskByRef) {
-    items.push({ label: `task metadata (${ref})`, text: `${task.title}\n${task.due.iso ?? 'unknown date'} (${task.due.confidence})` });
+    items.push({ label: `task metadata (${ref})`, text: `${sendableTitle(task) ?? `(untitled ${task.kind})`}\n${task.due.iso ?? 'unknown date'} (${task.due.confidence})` });
   }
   for (const [ref, blocker] of input.session.blockers.map((item) => [item.id, item] as const)) {
     items.push({ label: `blocker detail (${ref})`, text: blocker.message });
@@ -143,6 +151,7 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
 
 /** Builds the full four-section agent prompt for one turn. */
 export function buildAgentPrompt(input: BuildAgentPromptInput): string {
+  const maxChars = input.maxChars ?? MAX_PROMPT_CHARS;
   const untrusted = buildUntrustedItems(input);
   const build = (items: UntrustedItem[]) => buildLayeredPrompt({
     systemPolicy: SYSTEM_POLICY,
@@ -151,19 +160,19 @@ export function buildAgentPrompt(input: BuildAgentPromptInput): string {
     untrusted: items,
   });
   let prompt = build(untrusted);
-  if (prompt.length <= MAX_PROMPT_CHARS) return prompt;
+  if (prompt.length <= maxChars) return prompt;
 
   // Truncate content before assembly. Truncating the finished string can cut a
   // closing fence and turn hostile text into trusted-looking prompt material.
   const baseLength = build([]).length;
-  const available = Math.max(0, MAX_PROMPT_CHARS - baseLength);
+  const available = Math.max(0, maxChars - baseLength);
   const perItem = untrusted.length > 0 ? Math.floor(available / untrusted.length) : 0;
   const fitted = untrusted.map((item) => ({
     ...item,
     text: truncate(item.text, Math.max(0, perItem - item.label.length - 80)),
   }));
   prompt = build(fitted);
-  return prompt.length <= MAX_PROMPT_CHARS ? prompt : build([]);
+  return prompt.length <= maxChars ? prompt : build([]);
 }
 
 /**

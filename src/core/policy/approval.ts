@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reviewedTargetSchema, sentEntrySchema } from '../actor/contracts';
 import {
   actionTypeSchema,
   policyTierSchema,
@@ -7,6 +8,12 @@ import {
   tierOf,
   type ActionType,
 } from './actions';
+
+/** A settled question no longer needs a copy of what would have been sent. */
+export function settled(request: ApprovalRequest): ApprovalRequest {
+  const { sends: _sends, sendsMore: _more, ...rest } = request;
+  return rest;
+}
 
 export const approvalStatusSchema = z.enum(['pending', 'approved', 'denied', 'expired']);
 export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
@@ -33,9 +40,10 @@ export const approvalRequestSchema = z.object({
   action: actionTypeSchema,
   risk: riskLevelSchema,
   /**
-   * The tier this approval was requested under. Optional so approvals written
-   * before this field existed keep parsing; code that needs it falls back to
-   * `tierOf(action)`.
+   * The tier this approval was requested under, kept as an audit record.
+   * Optional so approvals written before this field existed keep parsing. It is
+   * never authority: every decision derives the tier from `action`, and a
+   * record that disagrees is refused (see {@link contradictsAction}).
    */
   tier: policyTierSchema.optional(),
   /** What Motion wants to do, in one plain sentence. */
@@ -46,7 +54,7 @@ export const approvalRequestSchema = z.object({
   effect: z.string().min(1),
   reversible: z.boolean(),
   /** The exact payload that will be used, shown verbatim before approving. */
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
   /**
    * A deterministic hash of (action, target, canonical payload), computed by
    * {@link targetDigest}. This is an *integrity binding*, not a security MAC:
@@ -55,6 +63,20 @@ export const approvalRequestSchema = z.object({
    * motivated adversary with write access to the approval store.
    */
   targetDigest: z.string().optional(),
+  /**
+   * The live control this approval is about, for actions on a page. The page is
+   * compared with it immediately before acting.
+   */
+  reviewed: reviewedTargetSchema.optional(),
+  /**
+   * What the reviewed control would send, shown in the question. Dropped as
+   * soon as it is answered: Motion has no other use for a copy.
+   */
+  sends: z.array(sentEntrySchema).optional(),
+  /** How many hidden entries `sends` leaves out. */
+  sendsMore: z.number().int().positive().optional(),
+  /** Why the student is being asked again, when an earlier answer was voided. */
+  askedAgainBecause: z.string().max(500).optional(),
   /** The step's attempt number this approval was requested for. A retry gets a new attempt and therefore a new approval. */
   stepAttempt: z.number().int().nonnegative().optional(),
   status: approvalStatusSchema.default('pending'),
@@ -94,6 +116,15 @@ function fnv1a(input: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+/**
+ * A short digest of page contents, so an approval can tell that they changed
+ * without Motion storing them. Two passes and the length make an accidental
+ * match implausible; like {@link targetDigest} it is not a security MAC.
+ */
+export function contentDigest(text: string): string {
+  return `${fnv1a(text)}${fnv1a(`${text.length}:${Array.from(text).reverse().join('')}`)}-${text.length}`;
+}
+
 export interface TargetDigestInput {
   action: ActionType;
   target: string;
@@ -104,8 +135,8 @@ export interface TargetDigestInput {
  * A stable hash binding an approval to exactly the action/target/payload the
  * student was shown. The engine recomputes this against the step's *current*
  * input before consuming an approval; a mismatch (the payload changed since
- * the approval was granted) means the approval cannot be used — see
- * VISION.md §10, "approval for payload A cannot execute payload B".
+ * the approval was granted) means the approval cannot be used:
+ * approval for payload A cannot execute payload B.
  */
 export function targetDigest(input: TargetDigestInput): string {
   return fnv1a(canonicalize({ action: input.action, target: input.target, payload: input.payload }));
@@ -119,11 +150,27 @@ export interface ApprovalUsabilityBinding {
 }
 
 /**
+ * Whether a stored record claims a tier or risk its own action does not have.
+ *
+ * `tier` and `risk` are both computed from the action when a record is written,
+ * so a mismatch means the record was corrupted, tampered with, or written under
+ * a classification that has since changed. In every case the student was shown
+ * a weaker or different request than the one about to run.
+ */
+export function contradictsAction(request: Pick<ApprovalRequest, 'action' | 'tier' | 'risk'>): boolean {
+  return (
+    (request.tier !== undefined && request.tier !== tierOf(request.action)) ||
+    request.risk !== riskOf(request.action)
+  );
+}
+
+/**
  * Whether an approval may be acted on right now.
  *
  * Deliberately conservative: a forbidden-tier action is never usable even
  * when a stored record claims approval, so a corrupted or tampered database
- * cannot unlock a capability the product does not have. When `binding` is
+ * cannot unlock a capability the product does not have. The tier always comes
+ * from the action, never from the record. When `binding` is
  * supplied (the engine always supplies it before executing a gated step), the
  * approval must also match the step's current digest and attempt — a stale,
  * replayed, or retargeted approval is rejected rather than honoured.
@@ -133,9 +180,15 @@ export function isApprovalUsable(
   now: Date,
   binding?: ApprovalUsabilityBinding,
 ): { usable: true } | { usable: false; reason: string } {
-  const tier = request.tier ?? tierOf(request.action);
+  const tier = tierOf(request.action);
   if (tier === 'forbidden') {
     return { usable: false, reason: 'This action is not something Motion performs.' };
+  }
+  if (contradictsAction(request)) {
+    return {
+      usable: false,
+      reason: 'This approval does not match how Motion classifies the action. Motion will ask again.',
+    };
   }
   if (request.status !== 'approved') {
     return { usable: false, reason: `Approval is ${request.status}, not approved.` };
@@ -150,6 +203,15 @@ export function isApprovalUsable(
   }
   if (request.expiresAt && new Date(request.expiresAt).getTime() <= now.getTime()) {
     return { usable: false, reason: 'This confirmation expired. Motion will ask again.' };
+  }
+  // The window runs from the answer, whatever expiry the record claims. An
+  // answer dated in the future says nothing about when it was given.
+  if (tier === 'fresh-confirmation') {
+    if (!request.decidedAt)
+      return { usable: false, reason: 'This confirmation does not say when it was given. Motion will ask again.' };
+    const age = now.getTime() - new Date(request.decidedAt).getTime();
+    if (!(age >= 0 && age < FRESH_APPROVAL_TTL_MS))
+      return { usable: false, reason: 'This confirmation is too old to act on. Motion will ask again.' };
   }
   if (binding) {
     if (!request.targetDigest || request.targetDigest !== binding.targetDigest) {

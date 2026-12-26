@@ -14,8 +14,10 @@ const licenses = [
   ['core-js (bundled in the PDF.js legacy runtime)', 'public/licenses/core-js.txt'],
 ];
 
+// The public site bundles the same libraries and fonts, so it ships the same file.
+const output = process.argv[2] ?? 'dist';
 writeFileSync(
-  'dist/THIRD_PARTY_NOTICES.txt',
+  `${output}/THIRD_PARTY_NOTICES.txt`,
   licenses.map(([name, path]) => `${name}\n${readFileSync(path, 'utf8')}`).join('\n\n'),
 );
 console.log('Included bundled font and runtime library licenses.');

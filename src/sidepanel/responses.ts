@@ -66,6 +66,8 @@ const workerResultSchemas = {
     summary: reasonSchema,
   }),
   'toggle-requirement': z.object({ updated: z.boolean() }),
+  'review-requirement': z.object({ checklist: checklistSchema.nullable() }),
+  'add-requirement': z.object({ checklist: checklistSchema.nullable() }),
   // Returning to the session list deliberately selects no session. This is a
   // valid navigation result, unlike a command that silently failed to update.
   'session-select': z.object({ selected: z.string().min(1).nullable() }),
