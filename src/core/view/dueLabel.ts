@@ -10,8 +10,9 @@ export function relativeDue(iso: string | null, now: Date, timeZone: string, dat
   const due = new Date(iso);
   const zone = dayZone({ timeAssumed: dateOnly, timeZone: writtenIn }, timeZone);
   let days = civilTime(iso, zone).day - civilTime(now.toISOString(), timeZone).day;
-  if (dateOnly && days < 0 && endOfCivilDay(iso, zone) >= now.getTime()) days = 0;
-  if (days === 0) return !dateOnly && due.getTime() < now.getTime() ? 'Overdue today' : 'Due today';
+  const end = dateOnly ? endOfCivilDay(iso, zone) : due.getTime();
+  if (dateOnly && days < 0 && end >= now.getTime()) days = 0;
+  if (days === 0) return end < now.getTime() ? 'Overdue today' : 'Due today';
   if (days === 1) return 'Due tomorrow';
   if (days === -1) return 'Due yesterday';
   if (days > 1) return `Due in ${days} days`;

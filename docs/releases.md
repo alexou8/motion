@@ -1,10 +1,10 @@
 # Motion builds and releases
 
-Motion is distributed as unpacked builds on GitHub. It is not in the Chrome Web
-Store: the listing has not been submitted or approved. The GitHub workflows do
-not publish to the store or change the extension's version automatically. When
-it is submitted, the package will be uploaded by hand from a tagged version (see
-`CHROMEWEBSTORE.md`).
+Motion is in the [Chrome Web Store](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh)
+and is also published as unpacked builds on GitHub. The GitHub workflows do not
+publish to the store or change the extension's version automatically. The store
+package is uploaded by hand from a tagged version (see `CHROMEWEBSTORE.md`), so
+the store can be a version behind.
 
 ## Download channels
 

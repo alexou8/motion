@@ -45,6 +45,8 @@ describe('deadline labels', () => {
     // 1 AM on the 11th in Toronto, with the day still going on in Vancouver.
     expect(label('2026-03-11T05:00:00.000Z', 'America/Toronto', 'America/Vancouver', '2026-03-10T07:00:00.000Z')).toBe('Due today');
     expect(label('2026-03-11T08:00:00.000Z', 'America/Toronto', 'America/Vancouver', '2026-03-10T07:00:00.000Z')).toBe('Due yesterday');
+    // Over in Toronto at 9:01 PM in Vancouver, where it is still the 10th.
+    expect(label('2026-03-11T04:01:00.000Z', 'America/Vancouver', 'America/Toronto')).toBe('Overdue today');
   });
 
   it('shows the clock time and zone only for a known time', () => {

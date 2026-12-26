@@ -116,10 +116,9 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
   }
 
   if (input.refs.linkByRef.size > 0) {
-    const titles = [...input.refs.linkByRef.values()]
-      .filter((link) => leavesOutDrafts(link.provenance.extractionVersion))
-      .map((link) => link.to.title ?? '')
-      .filter(Boolean);
+    const titles = [...input.refs.linkByRef]
+      .filter(([, link]) => link.to.title && leavesOutDrafts(link.provenance.extractionVersion))
+      .map(([ref, link]) => `${ref}: ${link.to.title}`);
     if (titles.length > 0) items.push({ label: 'link titles', text: titles.join('\n') });
   }
 
@@ -131,10 +130,9 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
   }
 
   if (input.refs.sourceByRef.size > 0) {
-    const titles = [...input.refs.sourceByRef.values()]
-      .filter(isSendable)
-      .map((source) => source.title)
-      .filter(Boolean);
+    const titles = [...input.refs.sourceByRef]
+      .filter(([, source]) => source.title && isSendable(source))
+      .map(([ref, source]) => `${ref}: ${source.title}`);
     if (titles.length > 0) items.push({ label: 'source titles', text: titles.join('\n') });
   }
 

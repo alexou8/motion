@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { courseTaskSchema, EXTRACTION_VERSION, type CourseTask, type Provenance } from '../domain';
-import { courseLinkSchema } from '../graph';
+import { courseLinkSchema, type CourseLink } from '../graph';
 import { agentSessionSchema } from '../session';
 import { mergeExtractedTask } from '../storage/repositories';
 import { buildStepContext } from './context';
@@ -19,7 +19,7 @@ const task = (fields: Partial<CourseTask> = {}) => courseTaskSchema.parse({
   due: { iso: null, raw: '', zoneEvidence: 'none', confidence: 'low' }, ...fields,
 });
 
-function promptFor({ version, tasks = [] }: { version?: number; tasks?: CourseTask[] }): string {
+function promptFor({ version, tasks = [], links = [] }: { version?: number; tasks?: CourseTask[]; links?: CourseLink[] }): string {
   const session = agentSessionSchema.parse({
     id: 's1', title: 'CP363', goal: 'Plan this week', createdAt: NOW, updatedAt: NOW,
     context: { sources: [{ url: URL_, title: DRAFT, kind: 'instructions', provenance: URL_, excerpt: `Compare two sources. ${DRAFT}`, ...(version ? { extractionVersion: version } : {}) }] },
@@ -28,7 +28,7 @@ function promptFor({ version, tasks = [] }: { version?: number; tasks?: CourseTa
     id: 'l1', courseId: 'c1', taskId: null, relation: 'has-reading', from: { kind: 'course', id: 'c1' },
     to: { kind: 'page', url: URL_, title: DRAFT }, confidence: 'medium', provenance: read(version ?? 1), userOverride: null,
   });
-  const refs = buildTrustedRefs(session, { links: [link], tabs: [], tasks, notes: [] });
+  const refs = buildTrustedRefs(session, { links: [link, ...links], tabs: [], tasks, notes: [] });
   return buildAgentPrompt({ session, goalText: 'Plan this week', refs, stepContext: buildStepContext(session, []) });
 }
 
@@ -37,6 +37,16 @@ describe('what an earlier version of Motion stored', () => {
     const prompt = promptFor({ ...(version ? { version } : {}) });
     expect(prompt).not.toContain(DRAFT);
     expect(prompt).toMatch(/Read by an earlier version.*S1/);
+  });
+
+  it('names each link by its reference, so a withheld title cannot be taken for the next one', () => {
+    const rubric = courseLinkSchema.parse({
+      id: 'l2', courseId: 'c1', taskId: null, relation: 'has-reading', from: { kind: 'course', id: 'c1' },
+      to: { kind: 'page', url: `${URL_}?rubric`, title: 'Rubric' }, confidence: 'medium', provenance: read(EXTRACTION_VERSION), userOverride: null,
+    });
+    const prompt = promptFor({ links: [rubric] });
+    const ref = /(\S+): Rubric/.exec(prompt)?.[1];
+    expect(ref).toBe('L2');
   });
 
   it('sends them again once the page has been read by this version', () => {

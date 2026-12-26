@@ -4,7 +4,7 @@ What changed for students and maintainers. Versions follow `package.json`.
 Releases before 0.2.0 are described on the
 [releases page](https://github.com/alexou8/motion/releases).
 
-## 0.2.0 (not released)
+## 0.2.0 - 2026-12-25
 
 ### Deadlines
 

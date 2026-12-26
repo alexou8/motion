@@ -108,7 +108,7 @@ describe('a form button in a plan', () => {
     expect(result.blockers).toEqual([]);
     const [question] = await pending();
     expect(question).toMatchObject({
-      action: 'finalize-remote-draft', effect: expect.stringMatching(/only opens the page/),
+      action: 'finalize-remote-draft', effect: expect.stringMatching(/will send this form to the site/),
       reviewed: { label: 'Search', formMethod: 'get', destination: 'https://school.brightspace.com/d2l/le/content/363/search' },
       sends: [expect.objectContaining({ name: 'q', value: 'outline' })],
     });

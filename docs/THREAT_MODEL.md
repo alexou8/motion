@@ -150,7 +150,8 @@ the prompt names the page as one to read again. A task keeps its title there whe
 student wrote it or it came from Brightspace's own data, and is otherwise called
 untitled (`src/core/agent/sendable.ts`). Not covered: a title quoted in an earlier
 message of the same conversation, in a saved note or in a checklist item is sent with
-that text. — *Mitigated for stored titles and excerpts
+that text, and so are the title and goal of a session started from the toolbar on such
+a page, and the id of a task that was made from its title. — *Mitigated for stored titles and excerpts
 (`src/core/agent/earlierVersions.test.ts`, `src/background/capabilities.test.ts`)*
 
 Labels resolve in the

@@ -258,13 +258,12 @@ async function refsFor(session: AgentSession, tabs: TabsCapability): Promise<{
 }
 
 /** What the student is told a press does, or null for one no capability carries out. */
-function effectOfPress(action: StepPlan['action'], formMethod: string | undefined): string | null {
+function effectOfPress(action: StepPlan['action']): string | null {
   if (action === 'submit-assignment') return 'This will create a final LMS submission.';
   if (action === 'post-discussion') return 'This will post this discussion response.';
-  if (action !== 'finalize-remote-draft') return null;
-  return formMethod === 'get'
-    ? 'This will send this form. A form like this normally only opens the page it asks for.'
-    : 'This will send this form to the site. Motion may not be able to undo it.';
+  // The same for a search form: the page can change what a form does after this
+  // is written, and the student must not be told that it does less than it does.
+  return action === 'finalize-remote-draft' ? 'This will send this form to the site. Motion may not be able to undo it.' : null;
 }
 
 /**
@@ -281,8 +280,7 @@ function hydrateStep(step: StepPlan, refs: RefTables): StepPlan | string {
     const snapshot = tabRef ? refs.snapshotByTabRef.get(tabRef) : undefined;
     if (snapshot && input['handle']) input['snapshotId'] = snapshot.snapshotId;
     if (tierOf(step.action) === 'fresh-confirmation') {
-      const method = tabRef ? refs.resolveHandle(tabRef, String(input['handle']))?.formMethod : undefined;
-      const effect = effectOfPress(step.action, method);
+      const effect = effectOfPress(step.action);
       if (!effect) return 'Motion does not press this kind of control; press it yourself';
       input['target'] = String(input['target'] ?? step.title);
       input['effect'] = effect;

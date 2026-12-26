@@ -1112,7 +1112,9 @@ export async function handleCloseWorkspace(
   // One that went to another page is the student's, wherever it is grouped.
   const closing = [...await closeOwnTabs(inGroup, groupId, tabs), ...await closeOwnTabs(unrecorded, null, tabs)];
   const adopted = groupId === null ? [] : await tabs.adoptedTabsInGroup(groupId, workflow.title);
-  const ungrouped = [...new Set([...adopted, ...inGroup])].filter((id) => !closing.includes(id));
+  // Asked again: the student may have moved one elsewhere while others closed.
+  const left = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, inGroup);
+  const ungrouped = [...new Set([...adopted, ...left])].filter((id) => !closing.includes(id));
   await tabs.ungroup(ungrouped);
   return { closed: closing.length, ungrouped: ungrouped.length };
 }
