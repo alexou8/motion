@@ -47,11 +47,12 @@ Bug reports: https://github.com/alexou8/motion/issues
 | ---------------------- | -------------- | ---------------------------------------- | ------------------------------------------------------------ |
 | Store icon             | 128×128 PNG    | `src/assets/icons/icon-128.png`          | Generated; padded purple-and-gold artwork                    |
 | Toolbar icons          | 16, 32, 48 PNG | `src/assets/icons/`                      | Generated from the canonical SVG                             |
+| Conflict screenshot, shown first | 1280×800 PNG | `docs/store-assets/screenshot-conflict.png` | Capture from production extension using synthetic coursework |
 | Light screenshot       | 1280×800 PNG   | `docs/store-assets/screenshot-light.png` | Capture from production extension using synthetic coursework |
 | Dark screenshot        | 1280×800 PNG   | `docs/store-assets/screenshot-dark.png`  | Capture from production extension using synthetic coursework |
 | Small promotional tile | 440×280 PNG    | `docs/store-assets/promo-440x280.png`    | Required; generated from canonical branding                  |
 
-Screenshots combine an actual 400×710px production side-panel capture with listing copy. They explicitly label the coursework as synthetic. The isolated browser harness contacts no live LMS or AI provider. Regenerate after a UI change with `MOTION_CAPTURE_STORE=1 npm run test:extension` following `npm run build`. Raw panel captures are included for inspection, not store upload. No store graphics or fixtures enter the extension ZIP.
+Screenshots combine an actual 400×710px production side-panel capture with listing copy. They explicitly label the coursework as synthetic. The isolated browser harness contacts no live LMS or AI provider. Regenerate after a UI change with `MOTION_CAPTURE_STORE=1 npm run test:extension` and `MOTION_CAPTURE_STORE=1 npm run test:deadlines` following `npm run build`. Raw panel captures are included for inspection, not store upload. No store graphics or fixtures enter the extension ZIP.
 
 A captioned, snapshot-based reviewer walkthrough is prepared at `docs/store-assets/reviewer-demo.webm` (1280×800, approximately 40 seconds). Its chapter guide and limits are in `docs/store-assets/reviewer-demo.md`. It shows the production UI using synthetic coursework, deadline scanning/filtering, List/Week views, the document-import control, and AI/reminder/privacy settings. It demonstrates no live institution, provider, or consequential action. Reproduce after a build with `node scripts/capture-reviewer-demo.mjs`.
 
@@ -132,7 +133,7 @@ Published and verified without authentication on 2026-10-04. The public `privacy
 
 Required local checks: `npm run typecheck`, `npm test`, `npm run lint`, `npm run build`, `npm run test:package`, `npm run test:extension`. `npm run package` refuses development/test permission sets, missing or wrongly sized icons, source maps, fixture files, unsafe code patterns, web-accessible extension UI, and missing bundled licenses. Static checks supplement browser testing and do not guarantee store approval.
 
-Prepared, not uploaded: upload `motion-extension-0.2.1.zip` as-is; `manifest.json` is at the archive root. Upload the two 1280×800 screenshots, 128px icon, and 440×280 promotional tile separately. Store graphics and policy source are excluded from the extension package.
+Prepared, not uploaded: upload `motion-extension-0.2.1.zip` as-is; `manifest.json` is at the archive root. Upload the three 1280×800 screenshots, 128px icon, and 440×280 promotional tile separately. Store graphics and policy source are excluded from the extension package.
 
 Before submission:
 
