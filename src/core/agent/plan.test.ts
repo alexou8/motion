@@ -40,6 +40,15 @@ describe('parseAgentResponse', () => {
     expect(parseAgentResponse('not json at all').ok).toBe(false);
   });
 
+  it('drops a step that names no call while keeping the rest', () => {
+    const raw = JSON.stringify({
+      reply: 'Reply',
+      plan: [{ title: 'No call' }, { title: 'Good step', call: { tool: 'read_assignment_instructions' } }],
+    });
+    const result = parseAgentResponse(raw);
+    expect(result.ok && result.response.plan.map((step) => step.title)).toEqual(['Good step']);
+  });
+
   it('drops an individual step with an unknown tool while keeping the rest', () => {
     const raw = JSON.stringify({
       reply: 'ok',

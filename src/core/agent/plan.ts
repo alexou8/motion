@@ -18,7 +18,7 @@ import { toolCallSchema, type ToolCall } from './tools';
 const planStepInputSchema = z.object({
   title: z.string().trim().min(1).max(120),
   rationale: z.string().trim().max(300).optional(),
-  call: z.unknown(),
+  call: z.unknown().optional(),
 });
 
 const agentResponseInputSchema = z.object({

@@ -56,7 +56,7 @@ export const intentSchema = z.object({
   key: z.string().min(1),
   state: intentStateSchema,
   /** What the effect produced, e.g. a tab id. Not durable across sessions. */
-  evidence: z.record(z.unknown()).default({}),
+  evidence: z.record(z.string(), z.unknown()).default({}),
   updatedAt: z.string().datetime(),
 });
 export type Intent = z.infer<typeof intentSchema>;
@@ -71,7 +71,7 @@ export const workflowStepSchema = z.object({
   title: z.string().min(1),
   action: actionTypeSchema,
   risk: riskLevelSchema,
-  input: z.record(z.unknown()).default({}),
+  input: z.record(z.string(), z.unknown()).default({}),
   status: stepStatusSchema.default('pending'),
   /**
    * Incremented each time the step is claimed. A completion is only accepted
@@ -125,7 +125,7 @@ export const workflowSchema = z.object({
   definitionVersion: z.number().int().positive(),
   title: z.string().min(1),
   courseId: z.string().nullable().default(null),
-  params: z.record(z.unknown()).default({}),
+  params: z.record(z.string(), z.unknown()).default({}),
   steps: z.array(workflowStepSchema).min(1),
   status: workflowStatusSchema.default('queued'),
   /** Resume point, by stable id. Null once nothing remains. */

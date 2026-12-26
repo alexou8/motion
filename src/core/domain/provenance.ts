@@ -43,8 +43,8 @@ export type Confidence = z.infer<typeof confidenceSchema>;
  */
 export const correctionSchema = z.object({
   field: z.string().min(1),
-  originalValue: z.unknown(),
-  correctedValue: z.unknown(),
+  originalValue: z.unknown().optional(),
+  correctedValue: z.unknown().optional(),
   correctedAt: z.string().datetime(),
 });
 export type Correction = z.infer<typeof correctionSchema>;

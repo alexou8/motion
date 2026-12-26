@@ -750,6 +750,22 @@ try {
   await headingPage.close();
   await slowPage.close();
 
+  // Zod can compile validators with `new Function`, which the extension's policy blocks and reports.
+  const blocked = [];
+  for (const name of ['sidepanel', 'options', 'popup']) {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      globalThis.motionBlocked = [];
+      addEventListener('securitypolicyviolation', (event) =>
+        globalThis.motionBlocked.push(`${event.violatedDirective} ${event.blockedURI}`));
+    });
+    await page.goto(`chrome-extension://${extensionId}/src/${name}/index.html`, { waitUntil: 'load' });
+    await page.waitForFunction(() => (document.getElementById('root')?.childElementCount ?? 0) > 0);
+    blocked.push(...(await page.evaluate(() => globalThis.motionBlocked)).map((entry) => `${name}: ${entry}`));
+    await page.close();
+  }
+  check('extension pages do not run into their own security policy', blocked.length === 0, blocked.join('; '));
+
   context.off('request', recordRequest);
   check('no request left the machine except to the synthetic LMS', offMachine.length === 0, offMachine.slice(0, 3).join(', '));
 

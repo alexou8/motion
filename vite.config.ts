@@ -20,7 +20,10 @@ const e2eProviderBaseUrl =
 export default defineConfig({
   plugins: [react(), crx({ manifest })],
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: [
+      { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      { find: /^zod$/, replacement: fileURLToPath(new URL('./src/core/zodWithoutEval.ts', import.meta.url)) },
+    ],
   },
   define: {
     __MOTION_PROVIDER_BASE_URL__: JSON.stringify(e2eProviderBaseUrl),

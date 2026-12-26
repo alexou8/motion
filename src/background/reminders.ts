@@ -64,8 +64,8 @@ export interface ReminderSchedulerDeps {
   hasRestrictedContext: () => Promise<boolean>;
 }
 
-const sentRemindersSchema = z.record(z.string().datetime());
-const deferredRemindersSchema = z.record(z.string().datetime());
+const sentRemindersSchema = z.record(z.string(), z.string().datetime());
+const deferredRemindersSchema = z.record(z.string(), z.string().datetime());
 
 function defaultDeps(): ReminderSchedulerDeps {
   return {

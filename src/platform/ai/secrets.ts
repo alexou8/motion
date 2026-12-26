@@ -90,7 +90,7 @@ export class SessionSecretStore implements SecretStore {
 
 const CLOUD_PROVIDER_IDS = ['openai', 'anthropic'] as const;
 const persistedStorageModeSchema = z.enum(['session', 'keychain', 'keychain-save-pending', 'keychain-forget-pending']);
-const keyStorageModesSchema = z.record(z.enum(CLOUD_PROVIDER_IDS), persistedStorageModeSchema);
+const keyStorageModesSchema = z.partialRecord(z.enum(CLOUD_PROVIDER_IDS), persistedStorageModeSchema);
 const KEYCHAIN_PROVIDERS_KEY = 'motion.keychain.providers';
 
 type PersistedStorageMode = z.infer<typeof persistedStorageModeSchema>;

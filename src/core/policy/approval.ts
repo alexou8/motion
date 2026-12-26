@@ -54,7 +54,7 @@ export const approvalRequestSchema = z.object({
   effect: z.string().min(1),
   reversible: z.boolean(),
   /** The exact payload that will be used, shown verbatim before approving. */
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
   /**
    * A deterministic hash of (action, target, canonical payload), computed by
    * {@link targetDigest}. This is an *integrity binding*, not a security MAC:

@@ -114,7 +114,13 @@ export default defineConfig({
   base: '/motion/',
   publicDir: false,
   plugins: [demoSubstitutions(), react(), strictPolicy()],
-  resolve: { alias: [{ find: '@', replacement: at('../src') }, HOSTS_MODULE] },
+  resolve: {
+    alias: [
+      { find: '@', replacement: at('../src') },
+      { find: /^zod$/, replacement: at('../src/core/zodWithoutEval.ts') },
+      HOSTS_MODULE,
+    ],
+  },
   define: { __MOTION_PROVIDER_BASE_URL__: JSON.stringify('') },
   worker: { format: 'es' },
   css: { postcss: at('../') },
