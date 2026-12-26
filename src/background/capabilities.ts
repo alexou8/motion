@@ -33,7 +33,7 @@ import {
   type ProviderResolution,
 } from './providers';
 import { registerCloudRequest, releaseCloudRequest } from './cloudRequests';
-import { liveWorkspaceGroupId, workspaceForBrowserSession } from './workspaceEvents';
+import { giveTabToStudent, liveWorkspaceGroupId, workspaceForBrowserSession } from './workspaceEvents';
 import { workspacePageUrl } from '@/core/workspace';
 
 const SNAPSHOTS_KEY = 'motion.snapshots';
@@ -162,7 +162,23 @@ async function groupIntoWorkspace(
   return services.tabs.groupInto(existing, tabIds, { title: workspaceTitle(session), color: 'blue' });
 }
 
-/** Records Motion-opened tabs, dropping ids left over from another browser session. */
+/**
+ * Records tabs Motion has just opened. Chrome may have reported one of them
+ * going elsewhere before the session had it to give up, so that is looked up
+ * once the session does.
+ */
+async function recordOwnedTabs(
+  context: StepContext, services: CapabilityServices, sessionKey: string, groupId: number, tabIds: number[],
+): Promise<void> {
+  const now = services.now().toISOString();
+  await updateSession(context, (current) => withOwnedTabs(current, sessionKey, groupId, tabIds, now));
+  for (const tabId of tabIds) {
+    const cause = await services.tabs.departure(tabId);
+    if (cause) await updateSession(context, (current) => current.workspace.ownedTabIds.includes(tabId) ? giveTabToStudent(current, tabId, cause, now) : null);
+  }
+}
+
+/** Adds tabs to a workspace, dropping ids left over from another browser session. */
 function withOwnedTabs(
   current: AgentSession,
   sessionKey: string,
@@ -283,8 +299,7 @@ async function bindPage(
     else {
       tabId = (await services.tabs.open(url, `${context.intentKey}:${marker}`)).tabId;
       const groupId = await groupIntoWorkspace(services, session, sessionKey, [tabId]);
-      await updateSession(context, (current) =>
-        withOwnedTabs(current, sessionKey, groupId, [tabId], services.now().toISOString()));
+      await recordOwnedTabs(context, services, sessionKey, groupId, [tabId]);
     }
   }
 
@@ -342,8 +357,7 @@ function openTabCapability(services: CapabilityServices): StepCapability {
       { title: workspaceTitle(session), color: 'blue' },
       tabIds,
     );
-    await updateSession(context, (latest) =>
-      withOwnedTabs(latest, sessionKey, groupId, tabIds, services.now().toISOString()));
+    await recordOwnedTabs(context, services, sessionKey, groupId, tabIds);
     return {
       kind: 'done',
       result: `Opened ${tabIds.length} page${tabIds.length === 1 ? '' : 's'} in ${workspaceTitle(session)}.`,

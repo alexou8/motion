@@ -282,6 +282,17 @@ describe('closing a workspace', () => {
     expect(tabs.tabs.has(studentTab)).toBe(true);
   });
 
+  it('leaves a tab that went to another page, and takes it out of the group', async () => {
+    await observe(ACTIVE_TAB);
+    const tabs = new FakeTabs();
+    const { workflowId } = await handlePrepareWorkspace(ACTIVE_TAB, tabs);
+    const reading = tabWithUrl(tabs, READING);
+    tabs.departed.set(reading, 'student');
+
+    expect(await handleCloseWorkspace(workflowId!, tabs)).toEqual({ closed: 1, ungrouped: 1 });
+    expect(tabs.tabs.get(reading)).toMatchObject({ groupId: null });
+  });
+
   it('closes nothing after a browser restart, when its tab ids may name other tabs', async () => {
     await observe(ACTIVE_TAB);
     const tabs = new FakeTabs();

@@ -23,7 +23,16 @@ const BROWSER_SESSION_KEY = 'motion:browser-session';
 const OPERATION_KEY_PREFIX = 'motion:op:';
 const ADOPTED_KEY_PREFIX = 'motion:adopted:';
 export const NAVIGATION_MARKERS_KEY = 'motion.navMarkers';
+/**
+ * What became of a tab Motion opened: the address it was sent to until its
+ * first load, then `ARRIVED`, then who took it over. It is kept apart from the
+ * session's own list because Chrome can report a load before the session has
+ * the tab, and a tab that left Motion by then must not be claimed afterwards.
+ */
 const OPENING_KEY_PREFIX = 'motion:opening:';
+const ARRIVED = 'arrived';
+export type Departure = Exclude<LoadCause, 'motion'>;
+const asDeparture = (opening: unknown): Departure | null => (opening === 'elsewhere' || opening === 'student' ? opening : null);
 
 /** An adoption recorded before its grouping, settled with the group id after. */
 export const adoptionRecordSchema = z.discriminatedUnion('state', [
@@ -133,14 +142,23 @@ export type LoadCause = 'motion' | 'elsewhere' | 'student';
 export async function consumeOwnLoad(tabId: number, url: string): Promise<LoadCause> {
   return withLock(MARKER_LOCK, async () => {
     const key = `${OPENING_KEY_PREFIX}${tabId}`;
-    const expected = (await chrome.storage.session.get(key))[key];
-    if (typeof expected === 'string') await chrome.storage.session.remove(key);
+    const opening = (await chrome.storage.session.get(key))[key];
+    const expected = opening === ARRIVED || asDeparture(opening) ? undefined : opening;
     const { [String(tabId)]: navigated, ...others } = await navigationMarkers();
     if (navigated !== undefined) await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: others });
     const asked = [expected, navigated?.url].filter((address) => typeof address === 'string');
-    if (asked.length === 0) return 'student';
-    return asked.some((address) => isWhereMotionSentIt(url, address)) ? 'motion' : 'elsewhere';
+    const cause = asked.length === 0 ? 'student' : asked.some((address) => isWhereMotionSentIt(url, address)) ? 'motion' : 'elsewhere';
+    // Written before anyone looks for a session that has the tab, so whichever
+    // of the two is recorded last finds the other.
+    if (typeof opening === 'string' && !asDeparture(opening))
+      await chrome.storage.session.set({ [key]: cause === 'motion' ? ARRIVED : cause });
+    return cause;
   });
+}
+
+/** Forgets what is recorded for a tab that no longer exists. */
+export async function forgetTab(tabId: number): Promise<void> {
+  await withLock(MARKER_LOCK, () => chrome.storage.session.remove(`${OPENING_KEY_PREFIX}${tabId}`));
 }
 
 /**
@@ -201,8 +219,10 @@ export interface TabsCapability {
   groupExists(groupId: number): Promise<boolean>;
   /** Of `tabIds`, the ones that still exist and are still in `groupId`. */
   ownedTabsInGroup(groupId: number, tabIds: number[]): Promise<number[]>;
-  /** Live tabs this browser session recorded opening under an operation id with this prefix. */
+  /** Live tabs this browser session recorded opening under an operation id with this prefix, and still has. */
   tabsOpenedBy(operationPrefix: string): Promise<number[]>;
+  /** Who took over a tab Motion opened, or null while it still shows what Motion asked for. */
+  departure(tabId: number): Promise<Departure | null>;
   close(tabIds: number[]): Promise<void>;
   ungroup(tabIds: number[]): Promise<void>;
   /** The tab as it is now, or null when it no longer exists. */
@@ -271,18 +291,21 @@ export class ChromeTabs implements TabsCapability {
     // Written before the tab exists, so a crash mid-create leaves evidence
     // that this session started the operation (see findByOperation).
     await chrome.storage.session.set({ [operationKey(operationId)]: PENDING });
-    const created = await chrome.tabs.create({
-      url: marked,
-      // Never steal focus: the student is reading something else.
-      active: false,
-      ...(windowId === undefined ? {} : { windowId }),
+    // Held until the tab is recorded, so an early load waits to be judged.
+    return withLock(MARKER_LOCK, async () => {
+      const created = await chrome.tabs.create({
+        url: marked,
+        // Never steal focus: the student is reading something else.
+        active: false,
+        ...(windowId === undefined ? {} : { windowId }),
+      });
+      if (created.id === undefined) throw new Error('Chrome did not return a tab id');
+      await chrome.storage.session.set({
+        [operationKey(operationId)]: created.id,
+        [`${OPENING_KEY_PREFIX}${created.id}`]: marked,
+      });
+      return { tabId: created.id, url: marked, operationId };
     });
-    if (created.id === undefined) throw new Error('Chrome did not return a tab id');
-    await chrome.storage.session.set({
-      [operationKey(operationId)]: created.id,
-      [`${OPENING_KEY_PREFIX}${created.id}`]: marked,
-    });
-    return { tabId: created.id, url: marked, operationId };
   }
 
   /**
@@ -361,13 +384,18 @@ export class ChromeTabs implements TabsCapability {
     const records = await chrome.storage.session.get(null);
     const recorded = new Set<number>();
     for (const [key, value] of Object.entries(records)) {
-      if (key.startsWith(operationKey(operationPrefix)) && typeof value === 'number') {
+      if (key.startsWith(operationKey(operationPrefix)) && typeof value === 'number' && !asDeparture(records[`${OPENING_KEY_PREFIX}${value}`])) {
         recorded.add(value);
       }
     }
     if (recorded.size === 0) return [];
     const live = await chrome.tabs.query({});
     return live.flatMap((tab) => (tab.id !== undefined && recorded.has(tab.id) ? [tab.id] : []));
+  }
+
+  async departure(tabId: number): Promise<Departure | null> {
+    const key = `${OPENING_KEY_PREFIX}${tabId}`;
+    return asDeparture((await chrome.storage.session.get(key))[key]);
   }
 
   async close(tabIds: number[]): Promise<void> {

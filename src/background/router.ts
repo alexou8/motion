@@ -1100,7 +1100,10 @@ export async function handleCloseWorkspace(
 
   const sessionKey = await tabs.sessionKey();
   const { groupId, tabIds } = workspaceOwnership(workflow, sessionKey);
-  const kept = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, tabIds);
+  const inGroup = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, tabIds);
+  // One that went to another page is the student's, wherever it is grouped.
+  const departures = await Promise.all(inGroup.map((id) => tabs.departure(id)));
+  const kept = inGroup.filter((_, index) => departures[index] === null);
 
   // A step stopped mid-way, or a failed attempt, can leave tabs Motion opened
   // but never recorded as the workspace. They were never handed to the student
@@ -1112,7 +1115,7 @@ export async function handleCloseWorkspace(
   const closing = [...new Set([...kept, ...unrecorded])];
   await tabs.close(closing);
   const adopted = groupId === null ? [] : await tabs.adoptedTabsInGroup(groupId, workflow.title);
-  const ungrouped = adopted.filter((id) => !closing.includes(id));
+  const ungrouped = [...new Set([...adopted, ...inGroup])].filter((id) => !closing.includes(id));
   await tabs.ungroup(ungrouped);
   return { closed: closing.length, ungrouped: ungrouped.length };
 }

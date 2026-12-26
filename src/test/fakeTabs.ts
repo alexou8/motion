@@ -1,5 +1,6 @@
 import {
   type AdoptionRecord,
+  type Departure,
   type LiveTab,
   type OpenedTab,
   type TabGroupPlan,
@@ -32,6 +33,8 @@ export class FakeTabs implements TabsCapability {
   onRecordAdopted: ((tabId: number, record: AdoptionRecord) => Promise<void> | void) | null = null;
   /** Called while the toolbar finds its target group. */
   onFindGroup: ((plan: TabGroupPlan) => Promise<void> | void) | null = null;
+  /** Tabs Motion opened that went somewhere else, by who took them. */
+  readonly departed = new Map<number, Departure>();
   private nextTabId = 10;
   private nextGroupId = 100;
   readonly adopted = new Map<number, AdoptionRecord>();
@@ -112,8 +115,12 @@ export class FakeTabs implements TabsCapability {
 
   async tabsOpenedBy(operationPrefix: string): Promise<number[]> {
     return [...this.tabs]
-      .filter(([, tab]) => tab.operationId?.startsWith(operationPrefix))
+      .filter(([id, tab]) => tab.operationId?.startsWith(operationPrefix) && !this.departed.has(id))
       .map(([id]) => id);
+  }
+
+  async departure(tabId: number): Promise<Departure | null> {
+    return this.departed.get(tabId) ?? null;
   }
 
   async close(tabIds: number[]): Promise<void> {
