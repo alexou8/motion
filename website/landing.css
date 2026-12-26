@@ -9,9 +9,10 @@ h1, h2 { font-family: var(--font-serif); font-weight: 500; line-height: 1.2; tex
 .skip:focus { top: 1rem; }
 
 .top, main, footer { max-width: 90rem; margin-inline: auto; padding-inline: 2rem; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1rem; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; padding-block: 1rem; }
 .brand { display: flex; align-items: center; gap: 0.625rem; color: var(--color-ink); font: 600 1.375rem var(--font-serif); text-decoration: none; }
 .top nav { display: flex; gap: 1.5rem; }
+.store-version { flex: 1 0 100%; margin: 0; color: var(--color-ink-muted); font-size: 0.875rem; text-align: right; text-wrap: pretty; }
 
 .intro { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end; gap: 1rem 3rem; padding-block: 1.5rem 2rem; }
 .intro h1 { margin: 0; font-size: clamp(1.875rem, 3.4vw, 2.75rem); }
@@ -88,6 +89,7 @@ footer p { flex: 1 1 20rem; margin: 0; }
   #steps:not(.is-open):has(.is-current) > .step:not(.is-current) { display: none; }
   .all-steps { display: block; justify-self: start; }
   .top, main, footer { padding-inline: 1rem; }
+  .store-version { text-align: left; }
   .intro, .facts { grid-template-columns: minmax(0, 1fr); }
   .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 17rem 34rem; height: auto; }
   /* A step that points at one row of the page needs only that much of it. */
