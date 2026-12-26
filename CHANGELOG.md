@@ -4,6 +4,16 @@ What changed for students and maintainers. Versions follow `package.json`.
 Releases before 0.2.0 are described on the
 [releases page](https://github.com/alexou8/motion/releases).
 
+## 0.2.1 - 2026-12-25
+
+- Two times a minute apart, such as 5:00 PM and 5:01 PM, are shown as a
+  disagreement. Only 11:59 PM and the 12:00 AM after it count as one deadline.
+- Coursework names each active filter as a label you can remove, and says how many
+  of your saved items it is showing.
+- Approvals are tied to what they allow with SHA-256 instead of a 32-bit digest. A
+  question left open from 0.2.0 is asked once more after you answer it.
+- `npm run test:coverage` runs again.
+
 ## 0.2.0 - 2026-12-25
 
 ### Deadlines
