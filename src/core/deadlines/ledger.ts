@@ -7,7 +7,7 @@ import {
   type DueDate,
   type Provenance,
 } from '../domain';
-import { isDated, restates } from './compare';
+import { isDated, restates, suppliesTime } from './compare';
 import { usableZone } from './civil';
 
 /**
@@ -170,7 +170,10 @@ export function recordReadings(
     const added: DeadlineReading[] = [];
 
     for (const reading of batch) {
-      const known = next.find((entry) => inChannel(entry) && sameDate(entry.due, reading.due));
+      // A time given for a day already on record is a new statement: a decision
+      // that weighed the day never weighed the time. One visit can say both.
+      const known = next.find((entry) => inChannel(entry) && sameDate(entry.due, reading.due)
+        && (added.includes(entry) || !suppliesTime(entry.due, reading.due)));
       if (known) {
         matched.add(known.id);
         next = next.map((entry) => (entry.id === known.id ? refresh(entry, reading) : entry));

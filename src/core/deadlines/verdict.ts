@@ -1,6 +1,6 @@
 import type { CourseTask, DeadlineReading, DeadlineSource, DueDate } from '../domain';
 import { civilTime, endOfCivilDay, statedClock, usableZone } from './civil';
-import { agree, describeGap, isDated, isStartOfDaySlip, relate, restates } from './compare';
+import { agree, describeGap, isDated, isStartOfDaySlip, relate, repeats, restates, suppliesTime } from './compare';
 import { isStructured, ledgerOf } from './ledger';
 
 /**
@@ -57,6 +57,8 @@ export interface DeadlineVerdict {
   midnightSlip: boolean;
   move: DeadlineMove | null;
   caveats: Caveat[];
+  /** The caveats that leave the date itself in question. */
+  doubts: Caveat[];
   setAside: { reading: DeadlineReading; reason: SetAsideReason }[];
   suggestions: DeadlineReading[];
   /** True while the student's own choice or correction is what applies. */
@@ -144,8 +146,9 @@ function isOutdated(reading: DatedReading, all: DatedReading[], timeZone: string
       other.supersededAt !== null &&
       other.supersededAt > reading.lastObservedAt &&
       agree(other.due, reading.due, timeZone) &&
-      // The other source must still be saying something else.
-      !all.some((now) => now.channel === other.channel && now.supersededAt === null && !now.tentative && agree(now.due, reading.due, timeZone)),
+      // The other source must still be saying something else, and not the same day with its time added.
+      !all.some((now) => now.channel === other.channel && now.supersededAt === null && !now.tentative
+        && (agree(now.due, reading.due, timeZone) || restates(other.due, now.due, timeZone))),
   );
 }
 
@@ -161,19 +164,32 @@ function currentOf(id: string, readings: DeadlineReading[]): DeadlineReading | n
   return found && found.supersededAt === null && found.standing === 'observed' ? found : null;
 }
 
-function findMove(members: DatedReading[], all: DatedReading[], options: VerdictOptions): Omit<DeadlineMove, 'acknowledged'> | null {
-  let latest: Omit<DeadlineMove, 'acknowledged'> | null = null;
+/** `seenAs` holds every reading that has stated the new date since it moved. */
+type FoundMove = Omit<DeadlineMove, 'acknowledged'> & { seenAs: string[] };
+
+function findMove(members: DatedReading[], all: DatedReading[], options: VerdictOptions): FoundMove | null {
+  let latest: FoundMove | null = null;
+  const before = (reading: DatedReading) => all
+    .filter((entry) => entry.supersededBy === reading.id && entry.standing === 'observed' && !entry.tentative)
+    .sort((a, b) => b.lastObservedAt.localeCompare(a.lastObservedAt))[0];
   for (const to of members) {
     if (to.source === 'student') continue;
-    const from = all
-      .filter((entry) => entry.supersededBy === to.id && entry.standing === 'observed' && !entry.tentative)
-      .sort((a, b) => b.lastObservedAt.localeCompare(a.lastObservedAt))[0];
-    if (!from || restates(from.due, to.due, options.timeZone)) continue;
-    if (latest && latest.noticedAt >= to.firstObservedAt) continue;
+    // A time added to the same day is not the move; what came before it may be.
+    let since = to;
+    const seenAs = [to.id];
+    let from = before(to);
+    while (from && restates(from.due, to.due, options.timeZone) && !seenAs.includes(from.id)) {
+      since = from;
+      seenAs.push(from.id);
+      from = before(from);
+    }
+    if (!from || seenAs.includes(from.id)) continue;
+    if (latest && latest.noticedAt >= since.firstObservedAt) continue;
     latest = {
       from,
       to,
-      noticedAt: to.firstObservedAt,
+      seenAs,
+      noticedAt: since.firstObservedAt,
       direction: Date.parse(to.due.iso) < Date.parse(from.due.iso) ? 'earlier' : 'later',
       gap: describeGap(from.due, to.due, options.timeZone),
     };
@@ -229,6 +245,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
       state: unreadable ? 'uncertain' : 'none',
       due, driver: null, groups: [], gap: null, midnightSlip: false, move: null,
       caveats: unreadable ? ['unreadable'] : [],
+      doubts: unreadable ? ['unreadable'] : [],
       setAside, suggestions: offered, decidedByStudent: false, chosen: null,
     };
   }
@@ -268,7 +285,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
       const overruled =
         decision.basis.includes(entry.id) ||
         (isStructured(entry.source) && !restates(entry.due, chosen.due, timeZone) && considered.some((known) =>
-          isStructured(known.source) && !(same && settledOn.includes(known)) && restates(known.due, entry.due, timeZone)));
+          isStructured(known.source) && !(same && settledOn.includes(known)) && repeats(known.due, entry.due, timeZone)));
       if (!overruled && same) return true;
       if (overruled) setAside.push({ reading: entry, reason: 'overruled' });
       return !overruled;
@@ -277,20 +294,23 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
 
   const groups = group(live, chosen?.id, options);
   // A possible match that repeats a date already in hand asks nothing useful.
-  const suggestions = offered.filter((entry) => !groups.some(({ lead }) => agree(lead.due, entry.due, timeZone)));
+  const suggestions = offered.filter((entry) =>
+    !groups.some(({ lead }) => agree(lead.due, entry.due, timeZone) && !suppliesTime(lead.due, entry.due)));
   const leading = groups.find((entry) => !entry.passed) ?? groups.at(-1)!;
   const driver = leading.lead;
   const conflict = groups.length > 1;
   const found = findMove(leading.readings, all, options);
-  const move: DeadlineMove | null = found && {
-    ...found,
-    acknowledged:
-      (task.deadlineMoveSeenAt !== undefined && task.deadlineMoveSeenAt >= found.noticedAt) ||
-      Boolean(decision?.basis.includes(found.to.id)) ||
-      now.getTime() - Date.parse(found.noticedAt) > MOVE_NEWS_MS,
-  };
+  let move: DeadlineMove | null = null;
+  if (found) {
+    const { seenAs, ...rest } = found;
+    const acknowledged =
+      (task.deadlineMoveSeenAt !== undefined && task.deadlineMoveSeenAt >= rest.noticedAt) ||
+      Boolean(decision?.basis.some((id) => seenAs.includes(id))) ||
+      now.getTime() - Date.parse(rest.noticedAt) > MOVE_NEWS_MS;
+    move = { ...rest, acknowledged };
+  }
   const caveats = caveatsFor(leading.readings, timeZone);
-  if (weaker.some((entry) => !agree(entry.due, driver.due, timeZone))) caveats.push('weaker-reading');
+  if (weaker.some((entry) => !agree(entry.due, driver.due, timeZone) || suppliesTime(driver.due, entry.due))) caveats.push('weaker-reading');
 
   // Two sources giving the same time is agreement even if neither names a
   // zone; one source on its own is not. A bare date gives no time, so it says
@@ -309,6 +329,7 @@ export function reconcileDeadline(task: CourseTask, options: VerdictOptions): De
     midnightSlip: conflict && isStartOfDaySlip(first.lead.due, last.lead.due, timeZone),
     move,
     caveats,
+    doubts,
     setAside,
     suggestions,
     decidedByStudent: chosen !== null && leading.readings.some((entry) => entry.id === chosen.id),

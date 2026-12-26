@@ -1,6 +1,6 @@
 import type { CourseTask, DeadlineDecision, DeadlineReading, DueDate, DueHistoryEntry } from '../domain';
 import { parseDueDate } from '../parse/dueDate';
-import { isDated } from './compare';
+import { isDated, restates } from './compare';
 import { isStructured, ledgerOf, readingFromTask, recordReadings, studentReading, type NewReading } from './ledger';
 import { dated, reconcileDeadline, sameDeadline, type VerdictOptions } from './verdict';
 
@@ -49,8 +49,13 @@ function withLedger(
 ): CourseTask {
   const before = ledgerOf(task).readings;
   const wasOpen = new Set(before.filter((entry) => entry.supersededAt === null).map((entry) => entry.id));
+  // A day whose time has since been given was not a different date.
+  const sharpened = (entry: DeadlineReading) => {
+    const next = readings.find((other) => other.id === entry.supersededBy);
+    return next !== undefined && dated(entry) && dated(next) && restates(entry.due, next.due, options.timeZone);
+  };
   const closed = readings.filter(
-    (entry) => entry.supersededAt !== null && wasOpen.has(entry.id) && isStructured(entry.source) && entry.role === 'due',
+    (entry) => entry.supersededAt !== null && wasOpen.has(entry.id) && isStructured(entry.source) && entry.role === 'due' && !sharpened(entry),
   );
   const next: CourseTask = { ...task, deadlineReadings: readings, deadlineDecision: decision };
   const verdict = reconcileDeadline(next, options);

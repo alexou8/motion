@@ -63,6 +63,18 @@ export function restates(a: Dated, b: Dated, timeZone: string): boolean {
 }
 
 /**
+ * Whether a date says something a known one left open: the time, where only the
+ * day was given. The two agree, but the known one was never an answer to "by
+ * when that day", so it cannot be used to dismiss the newer one.
+ */
+export const suppliesTime = (known: DueDate, said: DueDate): boolean => known.timeAssumed && !said.timeAssumed;
+
+/** Whether a date adds nothing to a known one. */
+export function repeats(known: Dated, said: Dated, timeZone: string): boolean {
+  return restates(known, said, timeZone) && !suppliesTime(known, said);
+}
+
+/**
  * True for the pair instructors create by typing "midnight": 12:00 AM at the
  * *start* of a day against 11:59 PM at the end of it, almost a day apart.
  */
