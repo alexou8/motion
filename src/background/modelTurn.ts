@@ -8,6 +8,7 @@ import { parseAgentResponse, type AgentPlanStep } from '@/core/agent/plan';
 import { buildTrustedRefs, type RefTables, type WorkspaceTab } from '@/core/agent/refs';
 import { courseSchema, courseTaskSchema, type CourseTask, noteSchema } from '@/core/domain';
 import { type CourseLink } from '@/core/graph';
+import { tierOf } from '@/core/policy';
 import { appendActivity, appendMessage, recordBlocker, setPlan, transitionSession, type AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { Repository } from '@/core/storage/repository';
@@ -256,6 +257,16 @@ async function refsFor(session: AgentSession, tabs: TabsCapability): Promise<{
   }
 }
 
+/** What the student is told a press does, or null for one no capability carries out. */
+function effectOfPress(action: StepPlan['action'], formMethod: string | undefined): string | null {
+  if (action === 'submit-assignment') return 'This will create a final LMS submission.';
+  if (action === 'post-discussion') return 'This will post this discussion response.';
+  if (action !== 'finalize-remote-draft') return null;
+  return formMethod === 'get'
+    ? 'This will send this form. A form like this normally only opens the page it asks for.'
+    : 'This will send this form to the site. Motion may not be able to undo it.';
+}
+
 /**
  * Fills in what the model does not know: snapshot ids, and which page a step
  * reads when nothing named one. A page the guard already resolved is left as
@@ -269,11 +280,12 @@ function hydrateStep(step: StepPlan, refs: RefTables): StepPlan | string {
     const tabRef = refs.refByTabId.get(tabId);
     const snapshot = tabRef ? refs.snapshotByTabRef.get(tabRef) : undefined;
     if (snapshot && input['handle']) input['snapshotId'] = snapshot.snapshotId;
-    if (step.action === 'submit-assignment' || step.action === 'post-discussion') {
+    if (tierOf(step.action) === 'fresh-confirmation') {
+      const method = tabRef ? refs.resolveHandle(tabRef, String(input['handle']))?.formMethod : undefined;
+      const effect = effectOfPress(step.action, method);
+      if (!effect) return 'Motion does not press this kind of control; press it yourself';
       input['target'] = String(input['target'] ?? step.title);
-      input['effect'] = step.action === 'submit-assignment'
-        ? 'This will create a final LMS submission.'
-        : 'This will post this discussion response.';
+      input['effect'] = effect;
     }
   }
   if ((step.action === 'read-page' || step.action === 'create-checklist') && input['tabId'] === undefined && input['url'] === undefined) {

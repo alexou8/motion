@@ -559,6 +559,7 @@ type ActorAction = Extract<
   | 'save-remote-draft'
   | 'submit-assignment'
   | 'post-discussion'
+  | 'finalize-remote-draft'
   | 'prepare-discussion-response'
   | 'scroll-to'
   | 'focus-element'
@@ -972,6 +973,7 @@ export function buildCapabilities(
     actorCapability('save-remote-draft', services),
     actorCapability('submit-assignment', services),
     actorCapability('post-discussion', services),
+    actorCapability('finalize-remote-draft', services),
     actorCapability('prepare-discussion-response', services),
     providerCapability('generate-draft', services),
     providerCapability('summarize', services),
