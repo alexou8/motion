@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CourseTask, DueDate } from '../domain';
-import { applyReadings, type NewReading } from '../deadlines';
+import { applyReadings, dueFromStudent, resolveDeadline, type NewReading } from '../deadlines';
 import { deadlineBuckets } from './deadlines';
+import { groupByWeek } from './weeks';
 
 const TZ = 'America/Toronto';
 const NOW = new Date('2026-03-10T15:00:00.000Z'); // 10:00 EST (UTC-5) in Toronto, no DST yet
@@ -45,6 +46,41 @@ function task(id: string, overrides: Partial<CourseTask> = {}): CourseTask {
     ...overrides,
   };
 }
+
+describe('a day with no time', () => {
+  const NOON = new Date('2026-03-10T16:00:00.000Z'); // 12:00 in Toronto
+  const setByStudent = (date: string, zone = TZ) => {
+    const due = dueFromStudent(date, null, { now: NOON, timeZone: zone })!;
+    return resolveDeadline(task('own-date'), { kind: 'correct', due, seen: [] }, { now: NOON, timeZone: zone })!;
+  };
+  /** The list a task is in here, and in the Week view. */
+  const placed = (item: CourseTask, now: Date, zone = TZ) => [
+    Object.entries(deadlineBuckets([item], now, zone)).find(([, list]) => list.length > 0)?.[0] ?? null,
+    groupByWeek([item], now, zone)[0]?.key ?? null,
+  ];
+
+  it('lasts until its day is over', () => {
+    expect(placed(setByStudent('2026-03-10'), NOON)).toEqual(['today', 'thisWeek']);
+    expect(placed(setByStudent('2026-03-10'), new Date('2026-03-11T03:59:00.000Z'))).toEqual(['today', 'thisWeek']);
+    expect(placed(setByStudent('2026-03-10'), new Date('2026-03-11T04:01:00.000Z'))).toEqual(['overdue', 'overdue']);
+    expect(placed(setByStudent('2026-03-09'), NOON)).toEqual(['overdue', 'overdue']);
+    expect(placed(setByStudent('2026-03-11'), NOON)).toEqual(['upcoming', 'thisWeek']);
+  });
+
+  it('is counted in the zone it was written in', () => {
+    // March 10 in Toronto starts on the evening of March 9 in Vancouver, and ends at 9 PM there on the 10th.
+    const away = 'America/Vancouver';
+    expect(placed(setByStudent('2026-03-10'), NOON, away)).toEqual(['today', 'thisWeek']);
+    expect(placed(setByStudent('2026-03-10'), new Date('2026-03-11T04:01:00.000Z'), away)).toEqual(['overdue', 'overdue']);
+    expect(placed(setByStudent('2026-03-11'), NOON, away)[0]).toBe('upcoming');
+  });
+
+  it('stays in Today while its day goes on somewhere behind the student', () => {
+    // 1 AM on the 11th in Toronto is still the 10th in Vancouver.
+    const item = setByStudent('2026-03-10', 'America/Vancouver');
+    expect(placed(item, new Date('2026-03-11T05:00:00.000Z'))).toEqual(['today', 'thisWeek']);
+  });
+});
 
 describe('deadlineBuckets', () => {
   it('marks an elapsed deadline earlier today as overdue', () => {

@@ -200,7 +200,7 @@ function DeadlineItem({
         </p>
       ) : null}
       <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-ink-muted">
-        <span>{relativeDue(task.due.iso, now, timeZone, task.due.timeAssumed)}</span>
+        <span>{relativeDue(task.due.iso, now, timeZone, task.due.timeAssumed, task.due.timeZone)}</span>
         {needsReview ? <span className="font-medium text-attention">Needs review</span> : null}
         {movedFrom && isRecentlyMoved(task, now) ? (
           <span className="rounded-full border border-danger px-2 py-0.5 text-xs font-medium text-danger">

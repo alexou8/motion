@@ -44,6 +44,10 @@ export function usableZone(timeZone: string | undefined, fallback: string): stri
   }
 }
 
+/** The zone whose calendar a date's day is read on. A bare date names a day where it was written, not where it is read. */
+export const dayZone = (due: Pick<DueDate, 'timeAssumed' | 'timeZone'>, timeZone: string): string =>
+  due.timeAssumed ? usableZone(due.timeZone, timeZone) : timeZone;
+
 /**
  * The clock a date was written on, for comparing it with another. Unlike
  * `usableZone`, which picks a zone to show dates in, this keeps a stated offset

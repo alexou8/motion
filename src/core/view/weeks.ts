@@ -1,6 +1,6 @@
 import type { CourseTask } from '../domain';
 import { belongsInDeadlines } from './coursework';
-import { deadlineInstant, isDated, usableZone } from '../deadlines';
+import { dayZone, deadlineInstant, isDated } from '../deadlines';
 
 export type WeekStart = 'monday' | 'sunday';
 export type DeadlineWeekKey = 'overdue' | 'thisWeek' | 'nextWeek' | 'later';
@@ -21,11 +21,6 @@ function zonedDate(date: Date, timeZone: string): { year: number; month: number;
   }).formatToParts(date);
   const value = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
   return { year: value('year'), month: value('month'), day: value('day') };
-}
-
-/** A bare date names a day in the zone it was read in, not in the viewer's. */
-function dayZone(due: CourseTask['due'], timeZone: string): string {
-  return due.timeAssumed ? usableZone(due.timeZone, timeZone) : timeZone;
 }
 
 function dayIndex(date: { year: number; month: number; day: number }): number {

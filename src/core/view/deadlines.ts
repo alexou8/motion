@@ -1,5 +1,5 @@
 import type { CourseTask } from '../domain';
-import { reconcileDeadline, type VerdictOptions } from '../deadlines';
+import { civilTime, dayZone, deadlineInstant, isDated, reconcileDeadline, type VerdictOptions } from '../deadlines';
 import { belongsInDeadlines, isUndatedMaterial } from './coursework';
 import { deadlineNeedsAnswer } from './explainDeadline';
 
@@ -9,14 +9,6 @@ export interface DeadlineBuckets {
   overdue: CourseTask[];
   needsReview: CourseTask[];
 }
-
-function calendarDay(date: Date, formatter: Intl.DateTimeFormat): number {
-  const parts = formatter.formatToParts(date);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-  return Math.floor(Date.UTC(get('year'), get('month') - 1, get('day')) / DAY_MS);
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Whether a date is in question, by everything on record about it. The lists,
@@ -41,29 +33,21 @@ export function taskNeedsReview(task: CourseTask, options: VerdictOptions): bool
 export function deadlineBuckets(tasks: CourseTask[], now: Date, timeZone: string): DeadlineBuckets {
   const buckets: DeadlineBuckets = { today: [], upcoming: [], overdue: [], needsReview: [] };
 
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  const today = calendarDay(now, formatter);
+  const today = civilTime(now.toISOString(), timeZone).day;
 
   for (const task of tasks) {
     if (!belongsInDeadlines(task, now, timeZone)) continue;
 
-    if (taskNeedsReview(task, { now, timeZone })) {
+    if (!isDated(task.due) || taskNeedsReview(task, { now, timeZone })) {
       buckets.needsReview.push(task);
       continue;
     }
 
-    const due = new Date(task.due.iso as string);
-    const dueMs = due.getTime();
-
-    const dueDay = calendarDay(due, formatter);
-    if (dueMs < now.getTime()) {
+    // The same end and the same day as the Week view and reminders use.
+    const dueDay = civilTime(task.due.iso, dayZone(task.due, timeZone)).day;
+    if (deadlineInstant(task.due, timeZone) < now.getTime()) {
       buckets.overdue.push(task);
-    } else if (dueDay === today) {
+    } else if (dueDay <= today) {
       buckets.today.push(task);
     } else if (dueDay <= today + 7) {
       buckets.upcoming.push(task);
