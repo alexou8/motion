@@ -34,6 +34,7 @@ function approval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
     reversible: false,
     status: 'approved',
     requestedAt: NOW.toISOString(),
+    decidedAt: NOW.toISOString(),
     expiresAt: new Date(NOW.getTime() + FRESH_APPROVAL_TTL_MS).toISOString(),
     ...overrides,
   });
@@ -311,6 +312,11 @@ describe('approval expiry', () => {
     const result = isApprovalUsable(approval(), later);
     expect(result.usable).toBe(false);
     if (!result.usable) expect(result.reason).toMatch(/expired/i);
+  });
+
+  it('does not take the time of asking for the time of a missing answer', () => {
+    expect(isApprovalUsable(approval({ decidedAt: null }), NOW)).toEqual({ usable: false, reason: expect.stringMatching(/when.*Motion will ask again/) });
+    expect(isApprovalUsable(approval({ action: 'save-remote-draft', risk: riskOf('save-remote-draft'), decidedAt: null }), NOW).usable).toBe(true);
   });
 
   it.each([

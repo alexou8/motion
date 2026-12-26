@@ -135,8 +135,8 @@ export interface TargetDigestInput {
  * A stable hash binding an approval to exactly the action/target/payload the
  * student was shown. The engine recomputes this against the step's *current*
  * input before consuming an approval; a mismatch (the payload changed since
- * the approval was granted) means the approval cannot be used — see
- * VISION.md §10, "approval for payload A cannot execute payload B".
+ * the approval was granted) means the approval cannot be used:
+ * approval for payload A cannot execute payload B.
  */
 export function targetDigest(input: TargetDigestInput): string {
   return fnv1a(canonicalize({ action: input.action, target: input.target, payload: input.payload }));
@@ -207,7 +207,9 @@ export function isApprovalUsable(
   // The window runs from the answer, whatever expiry the record claims. An
   // answer dated in the future says nothing about when it was given.
   if (tier === 'fresh-confirmation') {
-    const age = now.getTime() - new Date(request.decidedAt ?? request.requestedAt).getTime();
+    if (!request.decidedAt)
+      return { usable: false, reason: 'This confirmation does not say when it was given. Motion will ask again.' };
+    const age = now.getTime() - new Date(request.decidedAt).getTime();
     if (!(age >= 0 && age < FRESH_APPROVAL_TTL_MS))
       return { usable: false, reason: 'This confirmation is too old to act on. Motion will ask again.' };
   }

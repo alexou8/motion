@@ -651,6 +651,23 @@ describe('fresh-confirmation approvals', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('a stored approval that does not say when it was given lapses, and is asked again', async () => {
+    const { engine, store, approvals, time, execute } = freshEngine();
+    const created = await engine.create('submit-flow');
+    await engine.advance(created.id);
+    const [stored] = [...approvals.rows.values()];
+    // As if the worker stopped right after the answer was saved.
+    await approvals.save({ ...stored!, status: 'approved', decidedAt: null, expiresAt: new Date(time.now().getTime() + 60_000).toISOString() });
+    await store.update(created.id, (current) => ({ ...current, status: 'running' }));
+
+    expect((await engine.advance(created.id))?.status).toBe('awaiting-approval');
+    expect(execute).not.toHaveBeenCalled();
+    expect((await approvals.get(stored!.id))?.status).toBe('expired');
+    const asked = [...approvals.rows.values()].find((row) => row.status === 'pending');
+    expect((await engine.decideApproval(asked!.id, true))?.status).toBe('completed');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('an approval for one payload cannot execute a different payload (digest mismatch re-asks)', async () => {
     const { engine, store, approvals, execute } = freshEngine();
     const created = await engine.create('submit-flow');
@@ -736,7 +753,8 @@ describe('fresh-confirmation approvals', () => {
     await approvals.save({
       ...(await approvals.get(approvalId))!,
       status: 'approved',
-      // As decideApproval would record it: fresh confirmations always carry an expiry.
+      // As decideApproval would record it: fresh confirmations always carry the time of the answer and an expiry.
+      decidedAt: time.now().toISOString(),
       expiresAt: new Date(time.now().getTime() + 60_000).toISOString(),
     });
     await store.update(created.id, (current) => ({
