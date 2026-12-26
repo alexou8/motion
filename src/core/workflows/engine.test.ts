@@ -668,6 +668,23 @@ describe('fresh-confirmation approvals', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('a question asked before digests were SHA-256 lapses when answered, and is asked again', async () => {
+    const { engine, approvals, execute } = freshEngine();
+    const created = await engine.create('submit-flow');
+    await engine.advance(created.id);
+    const [stored] = [...approvals.rows.values()];
+    // What 0.2.0 stored for this same step: 32-bit FNV-1a of the canonical action, target and payload.
+    await approvals.save({ ...stored!, targetDigest: '9f47e375' });
+
+    expect((await engine.decideApproval(stored!.id, true))?.status).toBe('awaiting-approval');
+    expect(execute).not.toHaveBeenCalled();
+    expect((await approvals.get(stored!.id))?.status).toBe('expired');
+    const asked = [...approvals.rows.values()].find((row) => row.status === 'pending');
+    expect(asked?.targetDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect((await engine.decideApproval(asked!.id, true))?.status).toBe('completed');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('an approval for one payload cannot execute a different payload (digest mismatch re-asks)', async () => {
     const { engine, store, approvals, execute } = freshEngine();
     const created = await engine.create('submit-flow');

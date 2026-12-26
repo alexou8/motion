@@ -144,6 +144,11 @@ try {
   await conflict.scrollIntoViewIfNeeded();
   await capture('deadline-conflict');
 
+  if (process.env.MOTION_CAPTURE_STORE === '1') {
+    const { captureConflict } = await import('../../scripts/capture-store-assets.mjs');
+    await captureConflict(context, panel);
+  }
+
   await read(NEWS);
   await panel.getByText(/Dates that may belong to your work · 1/).waitFor();
   check('a date for part of the work is offered, not applied', (await essay()).due.raw.includes(day(20)));

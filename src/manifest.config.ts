@@ -29,7 +29,7 @@ const manifest: ManifestV3Export = {
   manifest_version: 3,
   name: 'Motion — From Coursework to Completion',
   short_name: 'Motion',
-  version: '0.2.0',
+  version: '0.2.1',
   description:
     'Organize Brightspace coursework with source-linked deadlines, reminders, and guided work sessions you control.',
   // chrome.sidePanel requires 114+; opening it from an action requires 116.

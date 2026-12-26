@@ -19,6 +19,13 @@ describe('relate', () => {
     ['Due Oct 14, 2025', 'Due Oct 15, 2025 12:00 AM', 'same-day'],
     ['Due Oct 14, 2025', 'Due Oct 15, 2025 12:01 AM', 'different'],
     ['Due Oct 14, 2025 11:59 PM', 'Due Oct 15, 2025 12:00 AM', 'midnight'],
+    // Midnight on either page's clock: 04:00 UTC is 12:00 AM in Toronto.
+    ['Due Oct 14, 2025 11:59 PM', 'Due 2025-10-15T04:00:00Z', 'midnight'],
+    // A minute apart anywhere else is two times.
+    ['Due Oct 14, 2025 5:00 PM', 'Due Oct 14, 2025 5:01 PM', 'different'],
+    ['Due Oct 14, 2025 11:58 PM', 'Due Oct 14, 2025 11:59 PM', 'different'],
+    ['Due Oct 15, 2025 12:00 AM', 'Due Oct 15, 2025 12:01 AM', 'different'],
+    ['Due Oct 14, 2025 5:00 PM', 'Due 2025-10-14T21:01:00Z', 'different'],
     ['Due Oct 14, 2025 12:00 AM', 'Due Oct 14, 2025 11:59 PM', 'different'],
     ['Due Oct 14, 2025 5:00 PM', 'Due Oct 14, 2025 6:00 PM', 'different'],
     // 11 PM local with no stated zone, against the same clock face in UTC-3.

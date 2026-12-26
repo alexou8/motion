@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { reviewedTargetSchema, sentEntrySchema } from '../actor/contracts';
+import { sha256 } from './sha256';
 import {
   actionTypeSchema,
   policyTierSchema,
@@ -93,11 +94,8 @@ export function approvalExpiry(action: ActionType, now: Date): string | null {
 }
 
 /**
- * Deterministic canonical-JSON hash (FNV-1a over a stable stringification, no
- * crypto dependency needed since this never needs to resist a motivated
- * forger — see {@link approvalRequestSchema.targetDigest}). Object keys are
- * sorted so two equivalent payloads always hash the same regardless of
- * construction order.
+ * One spelling of a value, so equal payloads always have equal digests. Object
+ * keys are sorted, whatever order they were built in.
  */
 function canonicalize(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -107,22 +105,12 @@ function canonicalize(value: unknown): string {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalize(record[key])}`).join(',')}}`;
 }
 
-function fnv1a(input: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
-}
-
 /**
  * A short digest of page contents, so an approval can tell that they changed
- * without Motion storing them. Two passes and the length make an accidental
- * match implausible; like {@link targetDigest} it is not a security MAC.
+ * without Motion storing them. Like {@link targetDigest} it is not a security MAC.
  */
 export function contentDigest(text: string): string {
-  return `${fnv1a(text)}${fnv1a(`${text.length}:${Array.from(text).reverse().join('')}`)}-${text.length}`;
+  return sha256(text);
 }
 
 export interface TargetDigestInput {
@@ -132,14 +120,14 @@ export interface TargetDigestInput {
 }
 
 /**
- * A stable hash binding an approval to exactly the action/target/payload the
+ * The SHA-256 digest binding an approval to exactly the action/target/payload the
  * student was shown. The engine recomputes this against the step's *current*
  * input before consuming an approval; a mismatch (the payload changed since
  * the approval was granted) means the approval cannot be used:
  * approval for payload A cannot execute payload B.
  */
 export function targetDigest(input: TargetDigestInput): string {
-  return fnv1a(canonicalize({ action: input.action, target: input.target, payload: input.payload }));
+  return sha256(canonicalize({ action: input.action, target: input.target, payload: input.payload }));
 }
 
 export interface ApprovalUsabilityBinding {

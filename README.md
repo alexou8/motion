@@ -51,7 +51,7 @@ There is no Motion server, account or telemetry. The cost is that nothing syncs:
 
 **[Add Motion from the Chrome Web Store](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh)**, then open a Brightspace course page and click the Motion icon.
 
-The store has version 0.1.2. Version 0.2.0, which this README describes, reaches the store after its own review. To run it before then:
+This README describes the newest version. The store gets each version after its own review, so it can be behind: on 25 December 2026 it had 0.1.2. To run the newest one:
 
 1. Download the extension ZIP from the [latest release](https://github.com/alexou8/motion/releases/latest) and unzip it.
 2. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the folder.
@@ -88,7 +88,7 @@ The optional keychain companion has one check that CI cannot run. It is a [manua
 
 ## Status
 
-Early and under active development. The [roadmap](docs/ROADMAP.md) separates what works from what is only scaffolded. The privacy policy is [published](https://alexou8.github.io/motion/privacy.html). Version 0.1.2 is [in the Chrome Web Store](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh); the [listing materials](CHROMEWEBSTORE.md) are kept here.
+Early and under active development. The [roadmap](docs/ROADMAP.md) separates what works from what is only scaffolded. The privacy policy is [published](https://alexou8.github.io/motion/privacy.html). Motion is [in the Chrome Web Store](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh); the [listing materials](CHROMEWEBSTORE.md) are kept here.
 
 ## Documentation
 

@@ -3,8 +3,8 @@
 ## From the Chrome Web Store
 
 [Add Motion to Chrome](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh).
-Chrome keeps it up to date. The store has version 0.1.2; a newer version appears
-there only after it is uploaded and reviewed. To run a newer one first, use a
+Chrome keeps it up to date. A new version appears there only after it is uploaded
+and reviewed, so the store can be behind; on 25 December 2026 it had 0.1.2. To run a newer one first, use a
 GitHub release.
 
 ## From a release
