@@ -126,12 +126,21 @@ content topics in one. Each frame is first assessed on its own address, title
 and text, and one that shows an attempt contributes nothing. A page that embeds
 an attempt is then restricted as a whole, for reading and acting alike: both ask
 `assessPage`. A frame whose content came with the page (`srcdoc`, `about:blank`)
-has no route of its own, so its text always counts, even on a listing page. Up to
+has no route of its own, so its text always counts, even on a listing page. A
+sandboxed one is judged by its markup, and so are the frames in that markup. Up to
 200 frames, 8 levels deep, are checked each time; a page with more is restricted,
-because an attempt could be in the rest. Editable content, and anything inside an
-editor, is never read as course text, so a draft on the page is not in what an
-answer about that page sends to a model. — *Mitigated
-(`src/core/adapters/frames.test.ts`, `src/core/adapters/dom.test.ts`,
+because an attempt could be in the rest. `object` and `embed` are not followed.
+— *Mitigated (`src/core/adapters/frames.test.ts`)*
+
+What the student is writing on a page is never read as course text. The rule is in
+the text readers every adapter and the actor share (`src/core/adapters/dom.ts`), so
+it covers titles, headings, control labels, tasks and dates as well as the page
+text, and a link written into an editor is not offered as a control. An address
+that stands in for a missing title loses its query, which can hold a typed search.
+The assessment check alone reads drafts, and keeps nothing. Motion cannot tell when
+a page copies a draft out of its editor, for example into a preview or a control's
+own label. — *Mitigated (`src/content/studentText.test.ts` reads the finished chat
+and agent prompts; `src/core/adapters/dom.test.ts`,
 `src/core/adapters/d2lDateMentions.test.ts`)*
 
 Labels resolve in the
@@ -229,26 +238,38 @@ The dialog shows the destination and contents read at that moment, never the
 older plan. It lists every answer the student can see, however many, warns when
 the list is long, and counts what the page keeps hidden. A form with more than
 200 answers is refused. A value is shown only when a control on show holds it
-and no hidden, password or out-of-sight field shares the name. Out of sight
-covers hidden and see-through ancestors, closed details, and fields shrunk to a
-point or pushed off the page (`src/content/visibility.ts`), not a field covered
-by something drawn over it. An attached file's name is always shown.
+and no hidden, password or out-of-sight field shares the name. An editor is shown
+by the text that can be read in it, frames included, with a mention when it holds
+more. On show means at least half of the field, or of each line of an editor's
+text, is on screen or can be scrolled to, and nothing on the way hides, fades,
+clips or masks it (`src/content/visibility.ts`). Where that cannot be told, the
+value is not shown. It does not cover a field with something drawn over it, or
+text in the colour of its background. An attached file's name is always shown.
 
-A click travels up, so an element inside a button or link, or inside the label
-of a button, is not offered and not pressed: the control around it is
+A click travels up, and a label presses its control, so an element that would
+press another button or link is not offered and not pressed: that control is
 (`src/content/activation.ts`). A closed shadow root around it cannot be seen.
 
-A form that sends to a non-HTTPS address, or to a different item than its page,
-is refused. "Different item" comes from the adapter's identifiers, in the path as
-well as the query (`src/core/adapters/d2lIdentifiers.ts`). A form sent in the
-address (`GET`) is judged by the query its fields make, which replaces the one it
-names; the dialog shows that address without its query and lists the fields. — *Mitigated
+Where a press leads is checked by one rule for links and forms
+(`src/content/destinations.ts`), when the student is asked and again right before
+every press that follows a link or sends a form, whether or not a question came
+first. Motion refuses an address that is not HTTPS, one the adapter knows as an
+attempt, and a sign-out, delete, remove or withdraw path unless it is posted, which
+always waits for the student. It refuses a form that sends to a different item than
+its page, by the adapter's identifiers in the path as well as the query
+(`src/core/adapters/d2lIdentifiers.ts`), and one that leaves the site unless the
+student was shown it. A form sent in the address (`GET`) is judged by the query its
+fields make, which replaces the one it names; the dialog shows that address without
+its query and lists the fields. A button that submits is reported to the worker as
+one, so it is never charged as a harmless click. — *Mitigated
 (`src/content/actor.test.ts`, `npm run test:agent`; `npm run test:approvals`
 changes random forms in Chromium and compares what is sent with what was
 approved)*
 
 What remains possible:
 
+- A control that submits only through the page's own script, such as a styled
+  `div`, does not say where it leads, so only what it is and says can be checked.
 - The page's own scripts run during the click. They can change data in `click`,
   `submit` or `formdata` handlers after the check, for example by answering
   differently only on the last of several builds, or send something else with
@@ -379,7 +400,9 @@ Motion's. — *Mitigated (`src/platform/tabs.ts`, unit-tested)*
 The first load of an opened tab is Motion's own only when it is the page Motion
 asked for, by course and item. That record is used up once, under a browser lock,
 so two loads reported together cannot both claim it. Anything later belongs to
-the student.
+the student. Chrome can report either before the workspace has recorded the tab, so
+the outcome is kept with the tab. Recording ownership looks it up afterwards, and so
+does everything that closes tabs.
 
 A later navigation of Motion's own is recorded the same way: with the address it
 asked for, dropped when Chrome refuses it or the tab stays where it was, and void
@@ -388,7 +411,8 @@ the same item keeps the tab. A redirect anywhere else, such as a sign-in page,
 looks exactly like the student getting there first, and telling them apart needs a
 permission Motion does not ask for. The tab becomes the student's, so Motion never
 closes it, and the activity log says it opened a different page. — *Mitigated
-(`src/background/workspaceEvents.test.ts`, `src/platform/tabs.test.ts`)*
+(`src/background/workspaceEvents.test.ts`, `src/background/redirectedTab.test.ts`,
+`src/platform/tabs.test.ts`)*
 
 Residual: a tab whose creation is already in flight when the student closes
 the workspace can outlive the close, ungrouped. And if the worker dies between

@@ -81,7 +81,8 @@ than quietly resolving against the browser's zone is the difference between a
 time a student can trust and one that is wrong twice a year — and around a DST
 boundary, a "11:59 PM" deadline can land an hour off.
 
-Anything below `high` is presented as needing review, not as fact.
+A date below `high`, or with an assumed zone, is presented as needing review until
+another source settles it, not as fact.
 
 ## Every date is kept, and compared on read
 

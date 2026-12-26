@@ -42,6 +42,15 @@ nothing about its zone, so the missing zone stays in question. When two dates we
 read off different clocks, the gap is given as elapsed time instead of calendar
 days. A stated offset or abbreviation is a clock of its own: `+00:00` is `Z`.
 
+A bare date never answers for a time. When a time is read for a day the student
+had already weighed, it is a new date and is raised, whether another source gives it
+or the same page adds it. It is not reported as a move, because the day is the same.
+
+The verdict also decides what needs review. The deadline lists, the coursework
+count and the badges ask it, so a conflict or an open doubt is in review and a date
+two sources agree on is not. A conflict whose dates passed over a week ago is left
+as history.
+
 **Text.** Dates in a syllabus, announcement or instructions are applied only
 when a sentence has one date, wording that says it is a deadline, and one task
 named by its whole title or by a link. Anything weaker is offered as a suggestion and never applied.
