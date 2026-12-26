@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Motion
 
-> Last updated: 2026-12-25. [Version 0.1.2 is live](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh); 0.2.1 is prepared, not uploaded.
+> Last updated: 2026-12-25. [Version 0.1.2 is live](https://chromewebstore.google.com/detail/motion-%E2%80%94-from-coursework/nkdafdggkpoeeciomcogcdfdggfkaagh); 0.2.1 was submitted for review on 2026-12-25 and publishes when approved.
 
 ## Store listing
 
@@ -35,7 +35,7 @@ Motion is independent and is not affiliated with or endorsed by Wilfrid Laurier 
 Support: alexoudev8@gmail.com
 Bug reports: https://github.com/alexou8/motion/issues
 
-**Category:** Productivity
+**Category:** Education
 
 **Single purpose:** Help students organize and complete coursework from supported Brightspace pages in a source-linked workspace they control.
 
@@ -123,7 +123,7 @@ Published and verified without authentication on 2026-10-04. The public `privacy
 
 | Version | Date       | Changes                                                                                                                                                                              | Status                     |
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------- |
-| 0.2.1   | 2026-12-25 | Times a minute apart are a disagreement unless they meet at midnight; active coursework filters are named and removable; approvals bound with SHA-256; see [CHANGELOG.md](CHANGELOG.md) | Prepared, not uploaded |
+| 0.2.1   | 2026-12-25 | Times a minute apart are a disagreement unless they meet at midnight; active coursework filters are named and removable; approvals bound with SHA-256; see [CHANGELOG.md](CHANGELOG.md) | Submitted to the Chrome Web Store on 2026-12-25; in review |
 | 0.2.0   | 2026-12-25 | Dates compared across course pages, with conflicts and moves shown beside their wording; checklists that keep up with their page; approvals tied to what a form sends; see [CHANGELOG.md](CHANGELOG.md) | Tagged release (`v0.2.0`); not uploaded to the store |
 | 0.1.2   | 2026-10-04 | Rising M mark; complete deadline views and cached coursework; cloud consent and cancellation fixes; provider-only optional hosts; package/license validation; listing assets and public privacy policy | Published to the Chrome Web Store |
 | 0.1.1   | 2026-09-11 | Fixes from a live MyLearningSpace run: list extraction, the assessment-restriction scope, and the panel's connection state                                             | Tagged release (`v0.1.1`)  |
@@ -133,7 +133,7 @@ Published and verified without authentication on 2026-10-04. The public `privacy
 
 Required local checks: `npm run typecheck`, `npm test`, `npm run lint`, `npm run build`, `npm run test:package`, `npm run test:extension`. `npm run package` refuses development/test permission sets, missing or wrongly sized icons, source maps, fixture files, unsafe code patterns, web-accessible extension UI, and missing bundled licenses. Static checks supplement browser testing and do not guarantee store approval.
 
-Prepared, not uploaded: upload `motion-extension-0.2.1.zip` as-is; `manifest.json` is at the archive root. Upload the three 1280×800 screenshots, 128px icon, and 440×280 promotional tile separately. Store graphics and policy source are excluded from the extension package.
+Upload `motion-extension-<version>.zip` from the tagged release as-is; `manifest.json` is at the archive root. Upload the three 1280×800 screenshots, 128px icon, and 440×280 promotional tile separately. Store graphics and policy source are excluded from the extension package.
 
 Before submission:
 
