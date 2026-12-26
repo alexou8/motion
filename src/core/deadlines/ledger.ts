@@ -123,6 +123,17 @@ function sameDate(a: DueDate, b: DueDate): boolean {
   return restates(a, b, zone);
 }
 
+/**
+ * Whether merging two readings would give an observed day a time that was only
+ * suggested, which may be about part of the work. They stay apart, whichever
+ * was read first, so only the student can turn the suggestion into the deadline.
+ */
+function lendsTime(a: Pick<DeadlineReading, 'standing' | 'due'>, b: Pick<DeadlineReading, 'standing' | 'due'>): boolean {
+  if (a.standing === b.standing) return false;
+  const [suggested, observed] = a.standing === 'suggested' ? [a, b] : [b, a];
+  return suppliesTime(observed.due, suggested.due);
+}
+
 /** Drops the oldest closed readings once the ledger is full, never live evidence. */
 function capped(ledger: DeadlineReading[]): DeadlineReading[] {
   if (ledger.length <= MAX_DEADLINE_READINGS) return ledger;
@@ -173,7 +184,7 @@ export function recordReadings(
       // A time given for a day already on record is a new statement: a decision
       // that weighed the day never weighed the time. One visit can say both.
       const known = next.find((entry) => inChannel(entry) && sameDate(entry.due, reading.due)
-        && (added.includes(entry) || !suppliesTime(entry.due, reading.due)));
+        && !lendsTime(entry, reading) && (added.includes(entry) || !suppliesTime(entry.due, reading.due)));
       if (known) {
         matched.add(known.id);
         next = next.map((entry) => (entry.id === known.id ? refresh(entry, reading) : entry));

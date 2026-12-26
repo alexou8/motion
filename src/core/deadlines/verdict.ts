@@ -204,7 +204,9 @@ function caveatsFor(members: DatedReading[], timeZone: string): Caveat[] {
   if (lead.due.confidence === 'low' && lead.role === 'due') caveats.push('ambiguous-format');
   if (lead.source === 'student') return caveats;
   if (lead.due.timeAssumed) caveats.push('date-only');
-  if (!members.some((entry) => entry.due.zoneEvidence === 'explicit')) caveats.push('no-zone');
+  // Only a source that states a time can say whose clock it is on.
+  const alike = members.filter((entry) => entry.due.timeAssumed === lead.due.timeAssumed);
+  if (!alike.some((entry) => entry.due.zoneEvidence === 'explicit')) caveats.push('no-zone');
   if (members.some((entry) => relate(lead.due, entry.due, timeZone) === 'zone')) caveats.push('zone-mismatch');
   if (!lead.due.timeAssumed && civilTime(lead.due.iso, statedClock(lead.due, timeZone)).minute === 0)
     caveats.push('midnight');

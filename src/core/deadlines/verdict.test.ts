@@ -5,6 +5,7 @@ import { applyReadings, dueFromStudent, mergeDeadline, openReadingIds, resolveDe
 import { reminderTargets } from './reminders';
 import { channelFor, ledgerFromLegacy, recordReadings, type NewReading } from './ledger';
 import { reconcileDeadline } from './verdict';
+import { taskNeedsReview } from '../view/deadlines';
 
 // Synthetic course data throughout. No real course, person or identifier.
 const ZONE = 'America/Toronto';
@@ -621,5 +622,32 @@ describe('the ledger', () => {
     });
     const undone = resolveDeadline(corrected, { kind: 'reopen' }, at(SEP_8))!;
     expect(reconcileDeadline(undone, at(SEP_8))).toMatchObject({ due: { iso: OCT_21 }, groups: { length: 1 } });
+  });
+});
+
+describe('a time whose zone nobody stated', () => {
+  const NINE_AM = 'Due October 14, 2026 at 9:00 AM';
+  const ownDay = () => resolveDeadline(blank(), {
+    kind: 'correct', due: dueFromStudent('2026-10-14', null, at(SEP_1))!, seen: [],
+  }, at(SEP_1))!;
+
+  it('is still in question beside a day the student set without a time', () => {
+    const task = applyReadings(ownDay(), [read('assignment-page', NINE_AM, SEP_5)], at(SEP_5));
+    const verdict = reconcileDeadline(task, at(SEP_5));
+    expect(verdict.due).toMatchObject({ timeAssumed: false, zoneEvidence: 'assumed-local' });
+    expect(verdict.caveats).toContain('no-zone');
+    expect(verdict.doubts).toContain('no-zone');
+    expect(taskNeedsReview(task, at(SEP_5))).toBe(true);
+  });
+
+  it('is still in question beside a page that names a zone for the day only', () => {
+    const day = read('calendar', 'Due October 14, 2026', SEP_1);
+    const task = visits({ ...day, due: { ...day.due, zoneEvidence: 'explicit', timeZone: ZONE } }, read('assignment-page', NINE_AM, SEP_5));
+    expect(reconcileDeadline(task, at(SEP_5)).doubts).toContain('no-zone');
+  });
+
+  it('is settled by a source that gives the same time with its zone', () => {
+    const task = visits(read('calendar', '2026-10-14T13:00:00Z', SEP_1), read('assignment-page', NINE_AM, SEP_5));
+    expect(reconcileDeadline(task, at(SEP_5)).caveats).not.toContain('no-zone');
   });
 });

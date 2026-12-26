@@ -132,3 +132,34 @@ describe('text beside the date Brightspace shows', () => {
     expect(after('The outline for Lab 3 Circuits was due September 14, 2026.').suggestions).toEqual([]);
   });
 });
+
+describe('a time stated for part of an item', () => {
+  const WHOLE = 'Lab 3 Circuits is due October 14, 2026.';
+  const PART = 'The outline for Lab 3 Circuits is due October 14, 2026 at 9 AM.';
+  const NINE = '2026-10-14T13:00:00.000Z';
+  const undated = task('lab3', 'Lab 3 Circuits', { deadlineReadings: [], due: { iso: null, raw: '', zoneEvidence: 'none', timeAssumed: false, confidence: 'low' } });
+  const readings = (...texts: string[]) => matchMentions(texts.map((text) => say(text)), [undated], ZONE).get('lab3')!;
+  const visit = (item: CourseTask, ...texts: string[]) => applyReadings(item, readings(...texts), OPTIONS);
+
+  it.each<[string, string[][]]>([
+    ['after the whole', [[WHOLE, PART]]],
+    ['before the whole', [[PART, WHOLE]]],
+    ['on a later visit', [[WHOLE], [WHOLE, PART]]],
+    ['on an earlier visit', [[PART], [PART, WHOLE]]],
+    ['twice, in either order', [[WHOLE, PART], [PART, WHOLE]]],
+  ])('never becomes the deadline of the whole when read %s', (_when, visits) => {
+    const item = visits.reduce((current, texts) => visit(current, ...texts), undated);
+    expect(item.deadlineReadings!.filter((entry) => entry.supersededAt === null)
+      .map((entry) => [entry.standing, entry.due.timeAssumed]).sort()).toEqual([['observed', true], ['suggested', false]]);
+    expect(item.due).toMatchObject({ timeAssumed: true, raw: WHOLE });
+    const verdict = reconcileDeadline(item, OPTIONS);
+    expect(verdict.driver).toMatchObject({ standing: 'observed', due: { timeAssumed: true } });
+    // It is still offered, for the student to accept or not.
+    expect(verdict.suggestions.map((entry) => entry.due.iso)).toEqual([NINE]);
+  });
+
+  it('still counts once the page states it for the whole', () => {
+    const item = visit(visit(undated, WHOLE, PART), 'Lab 3 Circuits is due October 14, 2026 at 9 AM.');
+    expect(reconcileDeadline(item, OPTIONS).due.iso).toBe(NINE);
+  });
+});
