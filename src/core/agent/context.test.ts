@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentSessionSchema } from '../session';
-import type { Note } from '../domain';
+import { EXTRACTION_VERSION, type Note } from '../domain';
 import { buildStepContext } from './context';
 import { buildAgentPrompt } from './prompt';
 import { buildTrustedRefs } from './refs';
@@ -13,8 +13,8 @@ function session() {
     courseId: 'course-1', taskId: 'task-1', status: 'active', createdAt: NOW, updatedAt: NOW,
     workspace: {}, plan: {}, blockers: [],
     context: { sources: [
-      { url: 'https://school.brightspace.com/instructions', title: 'Instructions', kind: 'instructions', provenance: 'observed page', excerpt: 'Write a 1,000 word analysis.' },
-      { url: 'https://school.brightspace.com/ignored', title: 'Excluded', kind: 'reading', excluded: true, provenance: 'observed page', excerpt: 'DO NOT SEND THIS EXCERPT' },
+      { url: 'https://school.brightspace.com/instructions', title: 'Instructions', kind: 'instructions', provenance: 'observed page', excerpt: 'Write a 1,000 word analysis.', extractionVersion: EXTRACTION_VERSION },
+      { url: 'https://school.brightspace.com/ignored', title: 'Excluded', kind: 'reading', excluded: true, provenance: 'observed page', excerpt: 'DO NOT SEND THIS EXCERPT', extractionVersion: EXTRACTION_VERSION },
     ] },
     artifacts: [], agent: {}, conversation: [], activity: [], workflowIds: [], pendingModelRequest: null,
   });

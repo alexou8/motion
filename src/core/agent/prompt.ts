@@ -6,6 +6,8 @@ import type { AgentSession } from '../session';
 import type { DeadlineBuckets } from '../view/deadlines';
 import { TOOL_CATALOGUE } from './tools';
 import type { RefTables } from './refs';
+import { leavesOutDrafts } from '../domain';
+import { isSendable, sendableTitle } from './sendable';
 
 /**
  * Assembles the four-section agent prompt (VISION §20, §21; ARCH D1) for a
@@ -81,6 +83,8 @@ function summarizeTrustedState(input: BuildAgentPromptInput): string {
   if (includedSources.length > 0) {
     lines.push('Known sources (sourceRef):');
     for (const [ref] of includedSources) lines.push(`  - ${ref}`);
+    const unsent = includedSources.filter(([, source]) => !isSendable(source)).map(([ref]) => ref);
+    if (unsent.length > 0) lines.push(`Read by an earlier version, so not included until the page is read again: ${unsent.join(', ')}`);
   }
   if (input.refs.noteByRef.size > 0) {
     lines.push('Known notes (noteRef):');
@@ -112,7 +116,10 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
   }
 
   if (input.refs.linkByRef.size > 0) {
-    const titles = [...input.refs.linkByRef.values()].map((link) => link.to.title ?? '').filter(Boolean);
+    const titles = [...input.refs.linkByRef.values()]
+      .filter((link) => leavesOutDrafts(link.provenance.extractionVersion))
+      .map((link) => link.to.title ?? '')
+      .filter(Boolean);
     if (titles.length > 0) items.push({ label: 'link titles', text: titles.join('\n') });
   }
 
@@ -125,14 +132,14 @@ function buildUntrustedItems(input: BuildAgentPromptInput): UntrustedItem[] {
 
   if (input.refs.sourceByRef.size > 0) {
     const titles = [...input.refs.sourceByRef.values()]
-      .filter((source) => !source.excluded)
+      .filter(isSendable)
       .map((source) => source.title)
       .filter(Boolean);
     if (titles.length > 0) items.push({ label: 'source titles', text: titles.join('\n') });
   }
 
   for (const [ref, task] of input.refs.taskByRef) {
-    items.push({ label: `task metadata (${ref})`, text: `${task.title}\n${task.due.iso ?? 'unknown date'} (${task.due.confidence})` });
+    items.push({ label: `task metadata (${ref})`, text: `${sendableTitle(task) ?? `(untitled ${task.kind})`}\n${task.due.iso ?? 'unknown date'} (${task.due.confidence})` });
   }
   for (const [ref, blocker] of input.session.blockers.map((item) => [item.id, item] as const)) {
     items.push({ label: `blocker detail (${ref})`, text: blocker.message });

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AI_PREFERENCES } from '@/core/ai/preferences';
-import { checklistSchema, courseTaskSchema, noteSchema, type PageContent } from '@/core/domain';
+import { checklistSchema, courseTaskSchema, EXTRACTION_VERSION, noteSchema, type PageContent } from '@/core/domain';
 import { deleteDatabase, openDatabase } from '@/core/storage/db';
 import { sessionRepository } from '@/core/storage/repositories';
 import { Repository } from '@/core/storage/repository';
@@ -97,7 +97,7 @@ async function plan(tabs: FakeTabs, call: Record<string, unknown>) {
 }
 
 describe('planning a checklist', () => {
-  const instructions = { url: LAB, title: 'Synthetic lab', kind: 'instructions' as const, excluded: false, provenance: LAB, excerpt: '' };
+  const instructions = { url: LAB, title: 'Synthetic lab', kind: 'instructions' as const, excluded: false, provenance: LAB, excerpt: '', extractionVersion: EXTRACTION_VERSION };
 
   it('keeps the page the guard resolved instead of the first open tab', async () => {
     const tabs = new FakeTabs();
@@ -188,7 +188,7 @@ describe('reviewing a draft', () => {
   });
 
   it('sends the draft however much the sources hold, and says when it was cut', async () => {
-    const excerpt = (n: number) => ({ url: `${ORIGIN}/reading-${n}`, title: `Reading ${n}`, kind: 'reading' as const, provenance: 'observed page', excerpt: `Source ${n} `.padEnd(8_000, 's'), excluded: false });
+    const excerpt = (n: number) => ({ url: `${ORIGIN}/reading-${n}`, title: `Reading ${n}`, kind: 'reading' as const, provenance: 'observed page', excerpt: `Source ${n} `.padEnd(8_000, 's'), extractionVersion: EXTRACTION_VERSION, excluded: false });
     await seed([], { context: { sources: [excerpt(1), excerpt(2), excerpt(3)] } } as Partial<AgentSession>);
     await note('short', 'My thesis is synthetic.');
     const short = await review({ noteId: 'short' });

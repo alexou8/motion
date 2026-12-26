@@ -5,7 +5,7 @@ import { buildAgentPrompt } from '@/core/agent/prompt';
 import { buildTrustedRefs } from '@/core/agent/refs';
 import { buildPrompt, composeChatPrompt } from '@/core/assist';
 import { deriveLinksFromPage } from '@/core/graph/derive';
-import type { Course, CourseTask } from '@/core/domain';
+import { EXTRACTION_VERSION, type Course, type CourseTask } from '@/core/domain';
 import { agentSessionSchema } from '@/core/session';
 
 /**
@@ -59,7 +59,7 @@ async function promptsFrom(url: string): Promise<Record<string, string>> {
     id: 'session-1', courseId: course.id, taskId: null, title: content.title, goal: `Work on ${content.title}`, status: 'active',
     createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(), plan: { steps: [], currentStepId: null }, agent: { providerId: null, model: null },
     workspace: { groupId: null, groupTitle: '', sessionKey: null, ownedTabIds: [7], adoptedTabIds: [], releasedTabIds: [] },
-    context: { sources: [{ url: content.url, title: content.title, kind: 'instructions', excluded: false, provenance: content.url, excerpt: content.text }] },
+    context: { sources: [{ url: content.url, title: content.title, kind: 'instructions', excluded: false, provenance: content.url, excerpt: content.text, extractionVersion: EXTRACTION_VERSION }] },
   });
   const refs = buildTrustedRefs(session, {
     links: deriveLinksFromPage(content, course, tasks[0] ?? null, NOW.toISOString()),
@@ -86,6 +86,7 @@ describe('what the student types on a page', () => {
       expect(document.body.innerHTML.includes(DRAFT) || document.querySelector('x-editor')).toBeTruthy();
       const prompts = await promptsFrom(url);
       expect(prompts['chat']).toContain('Compare two sources.');
+      expect(prompts['agent']).toContain('source titles');
       for (const [name, prompt] of Object.entries(prompts)) expect(prompt, name).not.toContain(DRAFT);
     });
 

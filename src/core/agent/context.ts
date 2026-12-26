@@ -2,6 +2,7 @@ import { canonicalUrl } from '../adapters/dom';
 import type { UntrustedItem } from '../ai/prompt';
 import type { Note } from '../domain';
 import type { AgentSession } from '../session';
+import { isSendable } from './sendable';
 
 const DEFAULT_MAX_CHARS = 24_000;
 /** Kept for the assignment's own material when a draft would fill the request. */
@@ -35,7 +36,7 @@ export function buildStepContext(
 ): UntrustedItem[] {
   let remaining = options.maxChars ?? DEFAULT_MAX_CHARS;
   const context: UntrustedItem[] = [];
-  const included = session.context.sources.filter((source) => !source.excluded && source.excerpt.trim() !== '');
+  const included = session.context.sources.filter((source) => isSendable(source) && source.excerpt.trim() !== '');
 
   if (options.draft) {
     const full = noteText(options.draft);

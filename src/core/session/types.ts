@@ -91,6 +91,8 @@ export const sessionSourceSchema = z.object({
   provenance: z.string().default(''),
   /** Bounded readable text captured from a non-restricted page. */
   excerpt: z.string().max(8_000).default(''),
+  /** The rules the title and excerpt were read by. Absent on sources stored before 0.2.0. */
+  extractionVersion: z.number().int().nonnegative().optional(),
 });
 export type SessionSource = z.infer<typeof sessionSourceSchema>;
 

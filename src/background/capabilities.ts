@@ -3,10 +3,12 @@ import { ProviderError, type AIProvider, type TruncationReason } from '@/core/ai
 import { MAX_PROMPT_CHARS, fitPrompt } from '@/core/ai/budget';
 import { buildLayeredPrompt } from '@/core/ai/prompt';
 import { buildStepContext, type DraftCoverage } from '@/core/agent/context';
+import { sendableTitle } from '@/core/agent/sendable';
 import { validateDestination, type DestinationProvenance } from '@/core/agent/destination';
 import {
   courseSchema,
   courseTaskSchema,
+  EXTRACTION_VERSION,
   noteSchema,
   type Note,
   type PageContent,
@@ -485,6 +487,7 @@ function readPageCapability(services: CapabilityServices): StepCapability {
         excluded: false,
         provenance: content.url,
         excerpt: content.text.slice(0, 8_000),
+        extractionVersion: EXTRACTION_VERSION,
       };
       await updateSession(context, (current) => ({
         ...current,
@@ -726,6 +729,9 @@ function providerCapability(
       const { value: session } = await sessionFor(context);
       const db = await openDatabase();
       const allNotes = (await new Repository(db, STORE.notes, noteSchema).all()).records;
+      const task = session.taskId ? await new Repository(db, STORE.tasks, courseTaskSchema).get(session.taskId) : null;
+      // A session about a task is named after it, so its title is only as good as the task's.
+      const title = session.taskId ? task && sendableTitle(task) : session.title;
       const reviewing = action === 'analyze-rubric' ? draftToReview(session, allNotes, context.step.input) : null;
       if (typeof reviewing === 'string') return { kind: 'blocked', reason: reviewing };
       let coverage: DraftCoverage | null = null;
@@ -742,7 +748,7 @@ function providerCapability(
         trustedState: `Session id: ${currentSession.id} (status: ${currentSession.status})`,
         untrusted: [
           ...material(currentSession, maxChars),
-          { label: 'session metadata', text: `Title: ${currentSession.title}\nGoal: ${currentSession.goal}` },
+          { label: 'session metadata', text: `${title ? `Title: ${title}\n` : ''}Goal: ${currentSession.goal}` },
         ],
       }), MAX_PROMPT_CHARS - request.length);
       const resolved = await services.resolveProvider();

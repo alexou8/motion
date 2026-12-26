@@ -24,11 +24,15 @@ export function mergeExtractedTask(existing: CourseTask | null, incoming: Course
 
   const ownsText = existing.studentEdited
     && (existing.corrections.length === 0 || existing.corrections.some(({ field }) => field === 'title' || field === 'weight'));
+  // A title that is kept is still the one an earlier reading found, whatever the rest was read by.
+  const keepsReadTitle = ownsText && !existing.corrections.some(({ field }) => field === 'title');
   const deadline = mergeDeadline(existing, incoming, { now: new Date(incoming.updatedAt), timeZone: localZone() });
 
   return {
     ...incoming,
     ...reconcileStatus(existing, incoming),
+    ...(keepsReadTitle ? { provenance: { ...incoming.provenance,
+      extractionVersion: Math.min(existing.provenance.extractionVersion, incoming.provenance.extractionVersion) } } : {}),
     title: ownsText ? existing.title : incoming.title,
     weight: ownsText ? existing.weight : incoming.weight,
     due: deadline.due,
