@@ -49,9 +49,9 @@ function ReadingDetail({ reading, now, note }: { reading: DeadlineReading; now: 
   return (
     <div className="grid gap-0.5 text-xs text-ink-muted">
       <p className="font-medium text-ink">{sentenceCase(sourceName(reading))}</p>
-      {own ? null : <blockquote className="text-pretty break-words">“{reading.due.raw}”</blockquote>}
+      {own ? null : <blockquote className="text-sm leading-snug text-ink text-pretty break-words">“{reading.due.raw}”</blockquote>}
       {reading.match && reading.standing === 'observed' ? <p className="text-pretty">{reading.match}</p> : null}
-      {note ? <p className="text-pretty text-attention">{note}</p> : null}
+      {note ? <p className="text-sm text-pretty text-attention">{note}</p> : null}
       <p>
         {own ? 'Set' : 'Read'} {readAgo(reading.lastObservedAt, now)}
       </p>
@@ -65,7 +65,7 @@ function ReadingDetail({ reading, now, note }: { reading: DeadlineReading; now: 
 function DateColumn({ label, tone, children }: { label: ReactNode; tone?: 'used'; children: ReactNode }) {
   return (
     <li className={`flex min-w-0 flex-col gap-2 rounded border bg-surface p-2 ${tone === 'used' ? 'border-signal' : 'border-rule'}`}>
-      <p className="text-sm font-medium text-ink text-pretty">{label}</p>
+      <p className="text-sm font-medium leading-snug text-ink text-pretty">{label}</p>
       {children}
     </li>
   );
@@ -245,12 +245,12 @@ function DateQuestion({
           </DateColumn>
         </ul>
       ) : null}
-      <p className="text-xs text-ink-muted text-pretty">
+      <p className="text-sm text-ink-muted text-pretty">
         {deadlineInUse(verdict, timeZone)}
         {move && verdict.state === 'moved' ? ` Noticed ${readAgo(move.noticedAt, now)}.` : ''}
       </p>
       {notes.length > 0 ? (
-        <details className="text-xs text-ink-muted">
+        <details className="text-sm text-ink-muted">
           <summary className="min-h-6 cursor-pointer content-center">What Motion took into account</summary>
           <ul className="mt-1 list-disc pl-5">
             {notes.map((note) => (
@@ -375,7 +375,7 @@ export function DeadlineReview({ tasks, courseNames, now, timeZone, send, focusA
                 <p className="text-sm text-ink text-pretty">
                   {task.title}: {dueDateLabel(reading.due, timeZone)}?
                 </p>
-                <p className="text-xs text-attention text-pretty">{reading.match}</p>
+                <p className="text-sm text-attention text-pretty">{reading.match}</p>
                 <ReadingDetail reading={reading} now={now} />
                 <div className="flex flex-wrap gap-2">
                   <Button onClick={() => void resolver(task)({ kind: 'accept-suggestion', readingId: reading.id })}>

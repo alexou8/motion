@@ -115,6 +115,8 @@ try {
   const capture = async (name) => {
     if (!screenshots) return;
     await mkdir(screenshots, { recursive: true });
+    // A tab in the background is not repainted.
+    await panel.bringToFront();
     for (const colorScheme of ['light', 'dark']) {
       await panel.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
       await panel.waitForTimeout(200);
@@ -145,6 +147,16 @@ try {
   await read(NEWS);
   await panel.getByText(/Dates that may belong to your work · 1/).waitFor();
   check('a date for part of the work is offered, not applied', (await essay()).due.raw.includes(day(20)));
+
+  const openAll = (isOpen) => panel.evaluate((value) => document.querySelectorAll('main details').forEach((details) => { details.open = value; }), isOpen);
+  await openAll(true);
+  await panel.getByRole('list', { name: 'Dates on record' }).first().waitFor();
+  const small = await panel.evaluate(() => [...document.querySelectorAll('main blockquote, main p.text-attention, main dd:nth-of-type(1)')]
+    .filter((element) => element.checkVisibility() && parseFloat(getComputedStyle(element).fontSize) < 13)
+    .map((element) => element.textContent));
+  check('quoted wording and warnings are at least 13px', small.length === 0 || (console.log(small), false));
+  await capture('deadline-offer');
+  await openAll(false);
 
   const useList = conflict.getByRole('button', { name: /Use this date.*assignment list/ });
   await useList.focus();

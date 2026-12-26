@@ -141,7 +141,7 @@ function DateReceipt({ task, citation, needsReview, now, send }: {
       <summary className="min-h-6 cursor-pointer content-center">How Motion read this date</summary>
       <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l-2 border-edge pl-3">
         <dt>{citation.own ? 'Source' : 'Page said'}</dt>
-        <dd className="text-ink text-pretty break-words">
+        <dd className="text-sm text-ink text-pretty break-words">
           {citation.own ? 'You set this date' : citation.quote ? `“${citation.quote}”` : 'No date text'}
         </dd>
         <dt>Confidence</dt>
@@ -215,12 +215,12 @@ function DeadlineItem({
         </p>
       ) : null}
       {movedFrom && isRecentlyMoved(task, now) ? (
-        <p className="mt-1 text-xs text-danger">
+        <p className="mt-1 text-sm text-danger">
           Moved from <del aria-label={`Previously due ${previousLabel}`}>{previousLabel}</del>
         </p>
       ) : null}
       {dueConflict ? (
-        <p className="mt-1 text-xs font-medium text-attention">
+        <p className="mt-1 text-sm font-medium text-attention">
           Brightspace changed this date to{' '}
           {dueDateLabel({ ...dueConflict.observed, timeAssumed: true }, timeZone)}; you set{' '}
           {dateLabel}. Needs review.
@@ -228,9 +228,9 @@ function DeadlineItem({
       ) : null}
       {needsReview ? (
         <>
-          <p className="mt-1 text-xs text-attention text-pretty">{needsReviewReason(task, verdict)}</p>
+          <p className="mt-1 text-sm text-attention text-pretty">{needsReviewReason(task, verdict)}</p>
           {citation.quote ? (
-            <p className="mt-1 text-xs text-attention text-pretty">Source text: {citation.quote}</p>
+            <p className="mt-1 text-sm text-attention text-pretty">Source text: {citation.quote}</p>
           ) : null}
         </>
       ) : null}

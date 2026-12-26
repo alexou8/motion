@@ -253,12 +253,12 @@ export function CourseworkView({
                     <DueLabel task={task} needsReview={inReview.has(task.id)} />
                   </p>
                   {task.dueConflict ? (
-                    <p className="mt-1 text-xs text-attention">
+                    <p className="mt-1 text-sm text-attention">
                       The Brightspace date differs from your correction. Check the source before planning.
                     </p>
                   ) : null}
                   {inReview.has(task.id) && task.due.raw ? (
-                    <p className="mt-1 text-xs text-attention break-words">
+                    <p className="mt-1 text-sm text-attention break-words">
                       Source text: {task.due.raw}
                     </p>
                   ) : null}

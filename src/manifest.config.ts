@@ -7,8 +7,9 @@ import type { ManifestV3Export } from '@crxjs/vite-plugin';
  * person added it, visibly, in a diff. See docs/adr/0001-build-tooling.md.
  */
 /**
- * Test-only: adds a declared (not optional) host permission for the OpenAI
- * API, used ONLY by `npm run build:e2e-provider-hosts` to produce a separate
+ * Test-only: adds a declared (not optional) host permission for a synthetic
+ * provider on this machine (`MOTION_E2E_PROVIDER_BASE_URL`), used ONLY by
+ * `npm run build:e2e-provider-hosts` to produce a separate
  * `dist-e2e-provider/` build for the provider stream/stop browser check
  * (`test/e2e/provider-stream.mjs`). Headless Chromium cannot grant an
  * optional host permission without a user gesture Playwright can drive, so
