@@ -34,6 +34,11 @@ const STATUS_LABELS: Record<CourseTask['status'], string> = {
   graded: 'Graded',
   archived: 'Archived',
 };
+const STATUS_FILTERS: { value: CourseworkFilters['status']; label: string }[] = [
+  { value: 'active', label: 'Active' },
+  { value: 'completed', label: 'Submitted / graded' },
+  { value: 'all', label: 'All statuses' },
+];
 const INITIAL_FILTERS: CourseworkFilters = {
   query: '',
   courseId: 'all',
@@ -82,13 +87,24 @@ export function CourseworkView({
   const inReview = new Set(tasks.filter((task) => taskNeedsReview(task, { now, timeZone })).map((task) => task.id));
   const results = filterCoursework(tasks, courses, filters);
   // Search stays in view, so only what the Filters button hides is counted on it.
+  const filterLabels = {
+    courseId: courseNames.get(filters.courseId) ?? 'Unknown course',
+    kind: KINDS.find(({ value }) => value === filters.kind)!.label,
+    status: STATUS_FILTERS.find(({ value }) => value === filters.status)!.label,
+  };
   const hiddenFilters = (['courseId', 'kind', 'status'] as const).filter(
     (name) => filters[name] !== INITIAL_FILTERS[name],
-  ).length;
-  const filtered = filters.query !== '' || hiddenFilters > 0;
+  );
+  const filtered = filters.query !== '' || hiddenFilters.length > 0;
+  const total = filtered ? tasks.length : results.length;
   const update = (next: Partial<CourseworkFilters>) => {
     setFilters((current) => ({ ...current, ...next }));
     setLimit(PAGE_SIZE);
+  };
+  const remove = (name: (typeof hiddenFilters)[number]) => {
+    update({ [name]: INITIAL_FILTERS[name] });
+    // The label that had focus goes away with its filter.
+    document.getElementById('coursework-filters-toggle')?.focus();
   };
   const reset = () => {
     setFilters(INITIAL_FILTERS);
@@ -158,11 +174,12 @@ export function CourseworkView({
                   className="motion-coursework-input flex-1 basis-32"
                 />
                 <Button
+                  id="coursework-filters-toggle"
                   aria-expanded={showFilters}
                   aria-controls="coursework-filters"
                   onClick={() => setShowFilters((open) => !open)}
                 >
-                  {hiddenFilters > 0 ? `Filters (${hiddenFilters} active)` : 'Filters'}
+                  {hiddenFilters.length > 0 ? `Filters (${hiddenFilters.length} active)` : 'Filters'}
                 </Button>
               </div>
             </div>
@@ -198,9 +215,11 @@ export function CourseworkView({
                     }
                     className="motion-coursework-input"
                   >
-                    <option value="active">Active</option>
-                    <option value="completed">Submitted / graded</option>
-                    <option value="all">All statuses</option>
+                    {STATUS_FILTERS.map(({ value, label }) => (
+                      <option value={value} key={value}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -222,13 +241,30 @@ export function CourseworkView({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
             <h2 className="text-sm font-medium">Saved items</h2>
             <p role="status" aria-atomic="true" className="text-xs text-ink-muted">
-              {results.length} {results.length === 1 ? 'item' : 'items'}
+              {filtered ? `${results.length} of ${total}` : total} {total === 1 ? 'item' : 'items'}
               {results.length > limit ? ` · Showing ${limit}` : ''}
             </p>
             {filtered ? (
               <Button type="button" variant="quiet" onClick={reset}>
                 Reset filters
               </Button>
+            ) : null}
+            {hiddenFilters.length > 0 ? (
+              <ul aria-label="Active filters" className="flex w-full min-w-0 flex-wrap gap-2">
+                {hiddenFilters.map((name) => (
+                  <li key={name} className="min-w-0">
+                    <button
+                      type="button"
+                      aria-label={`Remove filter: ${filterLabels[name]}`}
+                      onClick={() => remove(name)}
+                      className="motion-coursework-filter inline-flex max-w-full items-center gap-1.5"
+                    >
+                      <span className="truncate">{filterLabels[name]}</span>
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             ) : null}
           </div>
           {results.length === 0 ? (

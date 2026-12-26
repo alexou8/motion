@@ -161,18 +161,18 @@ try {
   await materialsFilter.click();
   await until(
     () => panel.getByRole('status').innerText(),
-    (text) => text.trim() === '4 items',
+    (text) => /^4 of \d+ items$/.test(text.trim()),
     'material results rendered',
   );
   check(
     'material filter shows saved lecture titles and honest no-deadline labels',
     (await panel.getByText('No deadline', { exact: true }).count()) === 3 &&
-      (await panel.getByRole('status').innerText()).startsWith('4 items'),
+      (await panel.getByRole('status').innerText())=== `4 of ${stored.tasks.length} items`,
   );
   await panel.getByLabel('Search coursework').fill('slides');
   await until(
     () => panel.getByRole('status').innerText(),
-    (text) => text.trim() === '2 items',
+    (text) => text.trim() === `2 of ${stored.tasks.length} items`,
     'search result count',
   );
   check(
@@ -183,7 +183,7 @@ try {
   await panel.getByText(/No coursework matches/).waitFor();
   check(
     'empty search explains how to recover',
-    (await panel.getByRole('status').innerText()) === '0 items',
+    (await panel.getByRole('status').innerText()) === `0 of ${stored.tasks.length} items`,
   );
   await panel.getByRole('button', { name: 'Reset filters' }).click();
   await panel.getByRole('button', { name: 'Quizzes', exact: true }).click();
@@ -194,6 +194,16 @@ try {
   await materialsFilter.click();
   const filterButton = panel.getByRole('button', { name: 'Filters (1 active)', exact: true });
   check('the control counts the filters it holds', await filterButton.isVisible());
+  const chip = panel.getByRole('button', { name: 'Remove filter: Materials', exact: true });
+  await chip.focus();
+  await panel.keyboard.press('Enter');
+  check(
+    'the keyboard removes a named filter, and focus moves to the control that holds it',
+    (await chip.count()) === 0 &&
+      (await panel.getByRole('button', { name: 'Filters', exact: true }).evaluate((element) => element === document.activeElement)),
+  );
+  await materialsFilter.click();
+  await chip.waitFor();
   const axe = process.env.MOTION_AXE_PATH;
   if (axe) await panel.evaluate(readFileSync(axe, 'utf8'));
   const accessible = async (what) => {

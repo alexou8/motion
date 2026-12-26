@@ -104,11 +104,11 @@ it('browses saved coursework away from the LMS using keyboard-accessible filters
   expect(screen.getByRole('heading', { name: assignment.title })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Reset filters' }));
   await user.type(screen.getByLabelText('Search coursework'), 'missing');
-  expect(screen.getByRole('status')).toHaveTextContent('0 items');
+  expect(screen.getByRole('status')).toHaveTextContent('0 of 2 items');
   expect(screen.getByText(/No coursework matches/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Reset filters' }));
   await user.click(screen.getByRole('button', { name: 'Materials' }));
-  expect(screen.getByRole('status')).toHaveTextContent('1 item');
+  expect(screen.getByRole('status')).toHaveTextContent('1 of 2 items');
   await user.selectOptions(screen.getByLabelText('Status'), 'all');
   await user.click(filters);
   // What is filtered stays visible while the filters themselves are not. Search has its own field.
@@ -118,6 +118,31 @@ it('browses saved coursework away from the LMS using keyboard-accessible filters
   await user.click(screen.getByRole('button', { name: 'Reset filters' }));
   expect(filters).toHaveAccessibleName('Filters');
   expect(commands).toEqual([]);
+});
+
+it('names each active filter beside the result count and lets the keyboard remove it', async () => {
+  const user = userEvent.setup();
+  render(<App bridge={bridge(panelState)} now={NOW} />);
+  await user.click(screen.getByRole('button', { name: /Coursework/ }));
+  expect(screen.queryByRole('list', { name: 'Active filters' })).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent(/^1 item$/);
+
+  const filters = screen.getByRole('button', { name: 'Filters' });
+  await user.click(filters);
+  await user.selectOptions(screen.getByLabelText('Status'), 'all');
+  await user.click(screen.getByRole('button', { name: 'Materials' }));
+  await user.selectOptions(screen.getByLabelText('Course'), 'test-course');
+  await user.click(filters);
+  const active = () => within(screen.getByRole('list', { name: 'Active filters' })).getAllByRole('button').map((chip) => chip.getAttribute('aria-label'));
+  expect(active()).toEqual(['Remove filter: TEST 101', 'Remove filter: Materials', 'Remove filter: All statuses']);
+  expect(screen.getByRole('status')).toHaveTextContent(/^1 of 2 items$/);
+
+  screen.getByRole('button', { name: 'Remove filter: Materials' }).focus();
+  await user.keyboard('{Enter}');
+  expect(active()).toEqual(['Remove filter: TEST 101', 'Remove filter: All statuses']);
+  expect(screen.getByRole('status')).toHaveTextContent(/^2 of 2 items$/);
+  // The button that had focus is gone, so focus moves to the control that holds the filters.
+  expect(filters).toHaveFocus();
 });
 
 it('keeps coursework and its source links out of a restricted attempt', () => {
