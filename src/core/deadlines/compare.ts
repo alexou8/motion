@@ -7,7 +7,7 @@ import { civilTime, statedClock } from './civil';
  * - `same`: the same instant, to the minute.
  * - `same-day`: one source gave only a date, and it is the other's day.
  * - `midnight`: 11:59 PM and the 12:00 AM one minute later, which is one
- *   deadline written two ways.
+ *   deadline written two ways. A minute apart at any other time is `different`.
  * - `zone`: they differ by a few whole hours and exactly one states its zone,
  *   which is what one deadline read in two zones looks like.
  * - `different`: they cannot both be right.
@@ -41,7 +41,8 @@ export function relate(a: Dated, b: Dated, timeZone: string): DateRelation {
   if (gap < MINUTE) return 'same';
   if (gap === MINUTE) {
     const later = Date.parse(a.iso) > Date.parse(b.iso) ? a : b;
-    return civilTime(later.iso, statedClock(later, timeZone)).minute === 0 ? 'midnight' : 'same';
+    // Midnight on the clock of either source, since one may be written in UTC.
+    return [a, b].some((due) => civilTime(later.iso, statedClock(due, timeZone)).minute === 0) ? 'midnight' : 'different';
   }
   const oneStatesItsZone = (a.zoneEvidence === 'explicit') !== (b.zoneEvidence === 'explicit');
   const minutes = gap / MINUTE;
