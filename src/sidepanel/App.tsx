@@ -237,11 +237,12 @@ export function App({ bridge, now: fixedNow, className }: AppProps) {
                 state={state}
                 session={state.activeSession}
                 send={send}
+                request={bridge.request}
                 onBack={() => openSession(null)}
                 now={now}
               />
             ) : view === 'coursework' ? (
-              <CourseworkView state={state} send={send} />
+              <CourseworkView state={state} now={now} send={send} />
             ) : view === 'library' ? (
               <LibraryView state={state} bridge={bridge} />
             ) : (
@@ -289,6 +290,8 @@ function commandLabel(command: MotionCommand): string {
   if (command.type === 'scan-all-courses') return 'Scanning courses';
   if (command.type === 'set-deadline-discovery-opt-in')
     return command.enabled ? 'Enabling scanning' : 'Disabling scanning';
+  if (command.type === 'resolve-deadline') return 'Saving the date';
+  if (command.type === 'correct-task' || command.type === 'confirm-completion') return 'Saving your answer';
   if (command.type === 'session-create') return 'Starting session';
   return 'Updating Motion';
 }

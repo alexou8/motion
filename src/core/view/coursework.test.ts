@@ -5,6 +5,7 @@ import { deadlineBuckets, taskNeedsReview } from './deadlines';
 import { groupByWeek } from './weeks';
 
 const NOW = new Date('2026-10-01T12:00:00Z');
+const OPTIONS = { now: NOW, timeZone: 'UTC' };
 const courses: Course[] = [
   {
     id: 'one',
@@ -96,7 +97,7 @@ describe('coursework browsing', () => {
   });
   it('does not invent a deadline or review warning for undated materials', () => {
     expect(isUndatedMaterial(slides)).toBe(true);
-    expect(taskNeedsReview(slides)).toBe(false);
+    expect(taskNeedsReview(slides, OPTIONS)).toBe(false);
     expect(deadlineBuckets([slides, assignment, archived], NOW, 'UTC')).toEqual({
       today: [],
       upcoming: [assignment],
@@ -118,8 +119,8 @@ describe('coursework browsing', () => {
         },
       },
     });
-    expect(taskNeedsReview(malformed)).toBe(true);
-    expect(taskNeedsReview(conflict)).toBe(true);
+    expect(taskNeedsReview(malformed, OPTIONS)).toBe(true);
+    expect(taskNeedsReview(conflict, OPTIONS)).toBe(true);
     expect(deadlineBuckets([malformed, conflict], NOW, 'UTC').needsReview).toEqual([
       malformed,
       conflict,

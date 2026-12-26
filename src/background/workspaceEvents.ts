@@ -1,7 +1,7 @@
 import { appendActivity, releaseTab, type AgentSession } from '@/core/session';
 import { openDatabase } from '@/core/storage/db';
 import { sessionRepository, updateSession } from '@/core/storage/repositories';
-import { ChromeTabs, NAVIGATION_MARKERS_KEY, type LiveTab, type TabsCapability } from '@/platform/tabs';
+import { ChromeTabs, consumeOwnLoad, forgetNavigation, forgetTab, type Departure, type LiveTab, type TabsCapability } from '@/platform/tabs';
 
 const TAB_GROUP_ID_NONE = -1;
 
@@ -68,22 +68,17 @@ export async function liveWorkspaceGroupId(
   return (await tabs.groupExists(workspace.groupId)) ? workspace.groupId : null;
 }
 
-async function consumeNavigationMarker(tabId: number): Promise<boolean> {
-  const stored = await chrome.storage.session.get(NAVIGATION_MARKERS_KEY);
-  const raw = stored[NAVIGATION_MARKERS_KEY];
-  if (typeof raw !== 'object' || raw === null) return false;
-
-  const markers = Object.fromEntries(
-    Object.entries(raw).filter(([key, value]) => key !== String(tabId) && typeof value === 'string'),
-  );
-  const hadMarker = Object.prototype.hasOwnProperty.call(raw, String(tabId));
-  if (hadMarker) await chrome.storage.session.set({ [NAVIGATION_MARKERS_KEY]: markers });
-  return hadMarker;
-}
-
-function convertOwnedToAdopted(session: AgentSession, tabId: number, timestamp: string): AgentSession {
+/**
+ * Hands a tab Motion opened over to the student, and says why. One the student
+ * moved on themselves stays in the workspace as theirs. One that ended up where
+ * nobody asked it to go leaves the workspace: Motion can no longer read it or
+ * act in it, unless the student adds it back.
+ */
+export function giveTabToStudent(session: AgentSession, tabId: number, cause: Departure, timestamp: string): AgentSession {
   const workspace = session.workspace;
   if (!workspace.ownedTabIds.includes(tabId)) return session;
+  if (cause === 'elsewhere')
+    return releaseTab(session, tabId, `Tab ${tabId} opened a page that is not the page Motion asked for. Motion will leave it open and no longer control it. Add the tab again if you want Motion to use it.`, timestamp);
   const converted: AgentSession = {
     ...session,
     workspace: {
@@ -97,13 +92,18 @@ function convertOwnedToAdopted(session: AgentSession, tabId: number, timestamp: 
   };
   return appendActivity(
     converted,
-    { id: `navigate-${tabId}-${timestamp}`, kind: 'user-override', summary: `Student navigated tab ${tabId}; Motion will no longer control it.` },
+    {
+      id: `navigate-${tabId}-${timestamp}`,
+      kind: 'user-override',
+      summary: `Student navigated tab ${tabId}. It is their tab now, so Motion will not close it or send it to another page.`,
+    },
     timestamp,
   );
 }
 
 /** Releases a closed tab from every session that recorded it. */
 export async function onTabRemoved(tabId: number): Promise<void> {
+  await forgetTab(tabId);
   const { db, records } = await sessions();
   const timestamp = now();
   await persistChanged(
@@ -120,7 +120,8 @@ export async function onTabUpdated(
   tab: chrome.tabs.Tab,
 ): Promise<void> {
   const navigated = changeInfo.url !== undefined;
-  const motionNavigation = navigated ? await consumeNavigationMarker(tabId) : false;
+  const cause = changeInfo.url === undefined ? null : await consumeOwnLoad(tabId, changeInfo.url);
+  if (!navigated && changeInfo.status === 'complete' && !tab.pendingUrl) await forgetNavigation(tabId);
   if (changeInfo.groupId === undefined && !navigated) return;
 
   const { db, records } = await sessions();
@@ -133,12 +134,30 @@ export async function onTabUpdated(
       if (isOutOfGroup(session, tab, changeInfo)) {
         return releaseTab(session, tabId, `Student moved tab ${tabId} out of the Motion workspace.`, timestamp);
       }
-      if (navigated && !motionNavigation && session.workspace.ownedTabIds.includes(tabId)) {
-        return convertOwnedToAdopted(session, tabId, timestamp);
-      }
+      if (cause !== null && cause !== 'motion' && session.workspace.ownedTabIds.includes(tabId))
+        return giveTabToStudent(session, tabId, cause, timestamp);
       return null;
     },
   );
+}
+
+/**
+ * Closes those of Motion's tabs that are still Motion's, and returns them. Each
+ * is looked at right before it is closed, not all of them first, because the
+ * student can take one over meanwhile. What Chrome has not reported yet, or
+ * reports between the look and the close, cannot be seen.
+ */
+export async function closeOwnTabs(tabIds: readonly number[], groupId: number | null, tabs: TabsCapability): Promise<number[]> {
+  const closed: number[] = [];
+  for (const tabId of tabIds) {
+    const tab: LiveTab | null = await tabs.get(tabId);
+    // A moved tab is student-controlled even if its event has not reached the
+    // worker yet; never close it based on stale durable ownership.
+    if (!tab || (groupId !== null && tab.groupId !== groupId) || (await tabs.departure(tabId)) !== null) continue;
+    await tabs.close([tabId]);
+    closed.push(tabId);
+  }
+  return closed;
 }
 
 /** Closes only live, owned tabs from the current browser session. */
@@ -154,16 +173,5 @@ export async function closeSessionWorkspace(
   const candidates = session.workspace.ownedTabIds.filter(
     (tabId) => !adopted.has(tabId) && !released.has(tabId),
   );
-  if (candidates.length === 0) return;
-
-  const live: number[] = [];
-  for (const tabId of candidates) {
-    const tab: LiveTab | null = await tabs.get(tabId);
-    // A moved tab is student-controlled even if its event has not reached the
-    // worker yet; never close it based on stale durable ownership.
-    if (tab && (session.workspace.groupId === null || tab.groupId === session.workspace.groupId)) {
-      live.push(tabId);
-    }
-  }
-  await tabs.close(live);
+  await closeOwnTabs(candidates, session.workspace.groupId, tabs);
 }

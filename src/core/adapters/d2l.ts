@@ -3,18 +3,18 @@ import {
   EXTRACTION_VERSION,
   type Course,
   type CourseTask,
+  type DateMention,
   type DueDate,
   type PageContent,
   type PageType,
   type TaskKind,
-  type TaskStatus,
 } from '@/core/domain';
 import type { ActionType } from '@/core/policy';
 import { parseDueDate } from '@/core/parse/dueDate';
+import { readStatusWording, statusForClaim } from '@/core/status';
 import {
   absoluteUrl,
   allMatches,
-  boundedVisibleText,
   boundedWarning,
   canonicalUrl,
   courseIdFromUrl,
@@ -23,16 +23,14 @@ import {
   firstMatch,
   normalizedText,
   openShadowMatches,
+  isStudentText,
   readablePageText,
 } from './dom';
+import { d2lDateMentions } from './d2lDateMentions';
+import { HOST_PATTERNS } from './d2lHosts';
+import { aliasesOf, identifierOf, identifiersIn, repeatsPath } from './d2lIdentifiers';
 import type { AdapterInput, LearningPlatformAdapter, PageDetection } from './types';
-import { evaluateAssessmentContext } from '@/core/policy/assessment';
-
-const HOST_PATTERNS: readonly RegExp[] = [
-  /(^|\.)brightspace\.com$/i,
-  /(^|\.)desire2learn\.com$/i,
-  /^mylearningspace\.wlu\.ca$/i,
-];
+import { assessOpenPage } from './frames';
 
 const ROUTES: readonly { pattern: RegExp; pageType: PageType }[] = [
   { pattern: /^\/d2l\/home\/?$/i, pageType: 'dashboard' },
@@ -217,6 +215,13 @@ function inNavigationRegion(element: Element): boolean {
 }
 
 const READ_ACTIONS: readonly ActionType[] = ['read-page', 'extract-deadlines', 'extract-requirements'];
+/**
+ * Pages that carry the instructor's own text. Discussions are left out because
+ * other students write there; lists and grades state dates in fields instead.
+ */
+const MENTION_PAGE_TYPES: ReadonlySet<PageType> = new Set<PageType>([
+  'announcements', 'content-module', 'content-topic', 'assignment', 'course-home',
+]);
 const ASSESSMENT_READ_ACTIONS: readonly ActionType[] = ['read-page'];
 
 type RouteTask = {
@@ -232,19 +237,6 @@ type TaskCandidate = {
   readonly strategy: string;
   readonly observedTitle?: string;
 };
-
-const TASK_ID_QUERY_ALIASES = new Map<string, string>([
-  ['ou', 'ou'],
-  ['orgunitid', 'ou'],
-  ['db', 'db'],
-  ['qi', 'qi'],
-  ['tid', 'topicId'],
-  ['topic', 'topicId'],
-  ['topicid', 'topicId'],
-  ['fid', 'forumId'],
-  ['forum', 'forumId'],
-  ['forumid', 'forumId'],
-]);
 
 const TASK_ROUTE_PATTERNS: readonly { pattern: RegExp; route: RouteTask }[] = [
   {
@@ -303,7 +295,7 @@ function canonicalTaskIdentity(href: string, courseId: string): string | null {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
     const params = Array.from(parsed.searchParams.entries())
       .flatMap(([key, value]) => {
-        const canonicalKey = TASK_ID_QUERY_ALIASES.get(key.toLowerCase());
+        const canonicalKey = identifierOf(key);
         return canonicalKey && value.trim() ? [[canonicalKey, value.trim()] as const] : [];
       })
       .sort(([leftKey, leftValue], [rightKey, rightValue]) => leftKey.localeCompare(rightKey) || leftValue.localeCompare(rightValue));
@@ -340,12 +332,12 @@ function entityIdFromPath(href: string, pattern: RegExp): string | null {
 
 function entityIdFromHref(href: string, kind: TaskKind): string | null {
   switch (kind) {
-    case 'assignment': return queryValue(href, ['db', 'folderId']);
-    case 'quiz': return queryValue(href, ['qi', 'quizId']);
+    case 'assignment': return queryValue(href, aliasesOf('db'));
+    case 'quiz': return queryValue(href, aliasesOf('qi'));
     case 'discussion':
-      return entityIdFromPath(href, /\/discussions\/topics\/(\d+)/i) ?? queryValue(href, ['topicId', 'tid']);
+      return entityIdFromPath(href, /\/discussions\/topics\/(\d+)/i) ?? queryValue(href, aliasesOf('topicId'));
     case 'content':
-      return entityIdFromPath(href, /\/viewContent\/(\d+)/i) ?? queryValue(href, ['topicId', 'tid']);
+      return entityIdFromPath(href, /\/viewContent\/(\d+)/i) ?? queryValue(href, aliasesOf('topicId'));
     default: return null;
   }
 }
@@ -574,12 +566,19 @@ function taskTitle(candidate: TaskCandidate): string {
   return normalizedText(firstMatch(candidate.row, ['h1', 'h2', 'h3', 'h4', 'd2l-link']));
 }
 
+const DUE_MARKER = /\b(?:due(?:\s+on)?|submit by)\b/i;
+
 function dueText(element: Element): string {
   const datesText = element.querySelector('.d2l-dates-text, .d2l-folderdates-wrapper');
   const dateRows = datesText?.matches('.d2l-folderdates-wrapper')
     ? Array.from(datesText.querySelectorAll('.d2l-folderdate-wrapper-row')).map(normalizedText).filter(Boolean).join(' ')
     : '';
-  const rowText = Array.from(element.children).map(normalizedText).filter(Boolean).join(' ') || normalizedText(element);
+  const wholeRow = Array.from(element.children).map(normalizedText).filter(Boolean).join(' ') || normalizedText(element);
+  // On an assignment's own page the row also holds the instructions, which can
+  // state dates of their own. The due date is the one in D2L's date field;
+  // dates in prose are read separately, as evidence from that prose.
+  const dateField = dateRows || normalizedText(datesText);
+  const rowText = DUE_MARKER.test(dateField) ? dateField : wholeRow;
   const dueMarkers = Array.from(rowText.matchAll(/\b(?:due(?:\s+on)?|submit by)\b/gi));
   const lastDueMarker = dueMarkers.at(-1);
   if (lastDueMarker?.index !== undefined) {
@@ -603,25 +602,43 @@ function dueText(element: Element): string {
   return '';
 }
 
-function statusFor(element: Element): TaskStatus {
-  const titleAndDateSelector = `${TASK_NAME_SELECTORS.join(', ')}, a, d2l-link, h1, h2, h3, h4, h5, h6, time, .d2l-dates-text, .d2l-folderdates-wrapper`;
-  if (element.matches(titleAndDateSelector)) return 'todo';
-  const copy = element.cloneNode(true) as Element;
-  for (const titleOrDate of copy.querySelectorAll(titleAndDateSelector)) titleOrDate.remove();
-  const status = copy.textContent?.match(/\b(submitted|completed|graded|attempt \d+)\b/i)?.[1]?.toLowerCase();
-  if (status === 'submitted') return 'submitted';
-  if (status === 'graded' || status === 'completed') return 'graded';
-  if (status?.startsWith('attempt ')) return 'in-progress';
-  return 'todo';
+/** The submission count D2L links to its history: status, not navigation. */
+const SUBMISSION_HISTORY_PATTERN = /\/d2l\/lms\/dropbox\/user\/folders_history(?:\.d2l)?(?:[/?#]|$)/i;
+const STATUS_BLOCK_SELECTOR = 'td, th, li, p, div, dd, dt';
+
+/**
+ * The parts of a row that could state completion, one string per cell.
+ *
+ * Cell by cell, because joining a row's text lets words from different cells
+ * read as one statement. Titles, dates and embedded instructions are removed
+ * first: an assignment called "Submitted drafts" says nothing about status.
+ */
+function statusCells(row: Element): string[] {
+  const titleAndDateSelector = `${TASK_NAME_SELECTORS.join(', ')}, d2l-link, h1, h2, h3, h4, h5, h6, time, .d2l-dates-text, .d2l-folderdates-wrapper`;
+  if (row.matches(`a, ${titleAndDateSelector}`)) return [];
+  const copy = row.cloneNode(true) as Element;
+  for (const element of copy.querySelectorAll(`${titleAndDateSelector}, section, article, table, ul, ol, form, script, style`))
+    element.remove();
+  for (const link of copy.querySelectorAll('a')) {
+    if (!SUBMISSION_HISTORY_PATTERN.test(link.getAttribute('href') ?? '')) link.remove();
+  }
+  const cells: string[] = [];
+  for (const block of [copy, ...copy.querySelectorAll(STATUS_BLOCK_SELECTOR)]) {
+    const own = block.cloneNode(true) as Element;
+    for (const nested of own.querySelectorAll(STATUS_BLOCK_SELECTOR)) nested.remove();
+    const text = normalizedText(own);
+    if (text) cells.push(text);
+  }
+  return cells;
 }
 
 function courseExternalId(url: string): string | null {
-  return queryValue(url, ['ou', 'orgUnitId']) ?? courseIdFromUrl(url);
+  return queryValue(url, aliasesOf('ou')) ?? courseIdFromUrl(url);
 }
 
 function courseIdForTask(candidate: TaskCandidate, courseId: string | null): string | null {
   const pathId = candidate.href && candidate.route?.kind === 'content' ? courseIdFromUrl(candidate.href) : null;
-  const localId = pathId ?? (candidate.href ? queryValue(candidate.href, ['ou', 'orgUnitId']) : null);
+  const localId = pathId ?? (candidate.href ? queryValue(candidate.href, aliasesOf('ou')) : null);
   const resolved = localId ?? courseId;
   return resolved ? `d2l:${resolved}` : null;
 }
@@ -648,7 +665,7 @@ function makeTask(candidate: TaskCandidate, input: AdapterInput, pageType: PageT
   // Brightspace uses the same date wrapper for an availability window. An end
   // is useful as a review hint, but it is not the assignment's due date unless
   // the row explicitly says due/submit by.
-  const due = /\b(?:due(?:\s+on)?|submit by)\b/i.test(dueRaw)
+  const due = DUE_MARKER.test(dueRaw)
     ? parsedDue
     : { ...parsedDue, confidence: 'low' as const };
   // A concrete content topic is trackable coursework even without a deadline.
@@ -658,6 +675,16 @@ function makeTask(candidate: TaskCandidate, input: AdapterInput, pageType: PageT
   const hasDateEvidence = due.iso !== null;
   if ((!hasRouteEvidence && !hasDateEvidence) || !title || !resolvedCourseId) return null;
 
+  const provenance: CourseTask['provenance'] = {
+    sourceUrl: canonicalUrl(input.url),
+    pageTitle: pageTitle(input.document),
+    platformId: 'd2l',
+    pageType,
+    capturedAt,
+    extractionVersion: EXTRACTION_VERSION,
+    strategy: candidate.strategy,
+  };
+  const wording = readStatusWording(statusCells(candidate.row));
   const normalizedTitle = title.toLowerCase().replace(/\s+/g, ' ').trim();
   const taskCourseId = resolvedCourseId.replace(/^d2l:/, '');
   const quizId = candidate.anchor && pageType === 'quiz-list' ? quizIdFromAnchor(candidate.anchor) : null;
@@ -675,17 +702,12 @@ function makeTask(candidate: TaskCandidate, input: AdapterInput, pageType: PageT
     due,
     dueHistory: [],
     dueConflict: null,
-    status: statusFor(candidate.row),
+    status: wording ? statusForClaim(wording.claim) : 'todo',
+    ...(wording
+      ? { statusEvidence: [{ ...wording, source: 'lms-page' as const, provenance, observedAt: capturedAt }] }
+      : {}),
     weight: extractWeight(normalizedText(candidate.row)),
-    provenance: {
-      sourceUrl: canonicalUrl(input.url),
-      pageTitle: pageTitle(input.document),
-      platformId: 'd2l',
-      pageType,
-      capturedAt,
-      extractionVersion: EXTRACTION_VERSION,
-      strategy: candidate.strategy,
-    },
+    provenance,
     corrections: [],
     studentEdited: false,
     manual: false,
@@ -756,13 +778,13 @@ export function d2lDocumentResources(input: AdapterInput): PageContent['resource
   const detection = d2lAdapter.detectPage(input);
   const pageType = detection?.pageType ?? 'unsupported';
   if (!['content-module', 'content-topic', 'assignment'].includes(pageType)
-    || evaluateAssessmentContext({ pageType, url: input.url, pageTitle: input.document.title,
-      visibleText: boundedVisibleText(input.document) }).restricted) return [];
+    || assessOpenPage({ document: input.document, url: input.url, pageType,
+      classify: (address) => d2lAdapter.classifyUrl(address) }).restricted) return [];
   const resources: PageContent['resources'] = [];
   const seen = new Set<string>();
   for (const element of openShadowMatches(input.document, 'a[href], d2l-link[href], iframe[src], embed[src], object[data]')) {
     const raw = element.getAttribute('href') ?? element.getAttribute('src') ?? element.getAttribute('data');
-    if (!raw) continue;
+    if (!raw || isStudentText(element)) continue;
     const label = element.getAttribute('download')?.trim() || element.getAttribute('aria-label')?.trim()
       || element.getAttribute('title')?.trim() || elementLabelText(element);
     const type = element.getAttribute('type');
@@ -850,6 +872,31 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     return { pageType: 'unsupported', confidence: 'low', warnings: [boundedWarning(`Unsupported D2L route: ${pathname}`)] };
   }
 
+  pageIdentity(url: string): string | null {
+    try {
+      const parsed = new URL(url);
+      const path = parsed.pathname.replace(/\/+$/, '');
+      // An id the path already states is the same page with or without it.
+      const ids = [...parsed.searchParams]
+        .flatMap(([key, value]) => {
+          const name = identifierOf(key);
+          return name && value.trim() && !repeatsPath(parsed, name, value.trim()) ? [`${name}=${value.trim()}`] : [];
+        })
+        .sort();
+      return `${parsed.origin}${path.toLowerCase()}?${[...new Set(ids)].join('&')}`;
+    } catch {
+      return null;
+    }
+  }
+
+  itemIds(url: string): ReadonlyMap<string, ReadonlySet<string>> {
+    try {
+      return identifiersIn(new URL(url));
+    } catch {
+      return new Map();
+    }
+  }
+
   extractCourse(input: AdapterInput): Course | null {
     // A sign-in stub carries the course URL but none of the course.
     if (this.detectPage(input)?.pageType === 'signed-out') return null;
@@ -904,6 +951,36 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     return [...tasks.values()];
   }
 
+  extractDateMentions(input: AdapterInput): DateMention[] {
+    const pageType = this.detectPage(input)?.pageType ?? 'unsupported';
+    const course = courseExternalId(input.url);
+    if (!course || !MENTION_PAGE_TYPES.has(pageType)) return [];
+    const taskIdForHref = (raw: string): string | null => {
+      const href = safeTaskHref(raw, input.url);
+      const route = href && courseExternalId(href) === course ? pageTypeFromTaskHref(href) : null;
+      const entity = href && route ? entityIdFromHref(href, route.kind) : null;
+      return route && entity ? d2lTaskId(course, route.kind, entity) : null;
+    };
+    const own = pageType === 'assignment' ? taskIdForHref(input.url) : null;
+    return d2lDateMentions({
+      document: input.document,
+      courseId: `d2l:${course}`,
+      provenance: {
+        sourceUrl: canonicalUrl(input.url),
+        pageTitle: pageTitle(input.document),
+        platformId: this.id,
+        pageType,
+        capturedAt: input.now.toISOString(),
+        extractionVersion: EXTRACTION_VERSION,
+        strategy: 'course-text',
+      },
+      ...(own ? { ownTaskId: own } : {}),
+      navigationSelector: NAVIGATION_REGION_SELECTOR,
+      taskIdForHref,
+      classifyUrl: (url) => this.classifyUrl(url),
+    });
+  }
+
   extractPageContent(input: AdapterInput): PageContent {
     const detection = this.detectPage(input);
     const pageType = detection?.pageType ?? 'unsupported';
@@ -917,7 +994,7 @@ export class D2LBrightspaceAdapter implements LearningPlatformAdapter {
     for (const link of openShadowMatches(input.document, 'a[href], d2l-link[href], d2l-card[href], d2l-navigation-link[href]')) {
       const href = safeTaskHref(link.getAttribute('href') ?? '', input.url);
       const label = link.getAttribute('aria-label')?.trim() || elementLabelText(link);
-      if (!href || !label || seen.has(href)) continue;
+      if (!href || !label || seen.has(href) || isStudentText(link)) continue;
       seen.add(href);
       links.push({ href, label });
       if (links.length >= 200) break;

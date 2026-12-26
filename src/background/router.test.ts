@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Message } from '@/core/messaging';
 
 /** The tab the mocked browser reports as active. */
 const ACTIVE_TAB = 3;
@@ -6,11 +7,13 @@ import {
   checklistSchema,
   courseSchema,
   courseTaskSchema,
+  type Requirement,
   noteSchema,
   EXTRACTION_VERSION,
   type CourseTask,
   type PageType,
 } from '@/core/domain';
+import { statusRevision } from '@/core/status';
 import { agentSessionSchema } from '@/core/session';
 import { popupActionsFor } from '@/core/view';
 import { courseLinkSchema } from '@/core/graph';
@@ -462,6 +465,49 @@ describe('student corrections are additive', () => {
     expect(stored?.due.raw).toBe('Due on Oct 14, 2025 11:59 PM');
   });
 
+  it('settles a flagged completion with the student’s answer', async () => {
+    const repo = await tasksRepo();
+    const flagged = { ...task(), status: 'submitted' as const, statusReview: { reason: 'unverified-completion' as const, flaggedAt: '2025-09-01T00:00:00.000Z' } };
+    await repo.put(flagged);
+    await handleMessage({ type: 'correct-task', taskId: flagged.id, field: 'status', value: 'todo' });
+    expect(await repo.get(flagged.id)).toMatchObject({ status: 'todo', statusReview: null, statusEvidence: [{ source: 'student', claim: 'not-submitted' }] });
+  });
+
+  it('refuses an answer about a completion that a page has since settled', async () => {
+    const repo = await tasksRepo();
+    const flagged = { ...task(), status: 'submitted' as const, statusReview: { reason: 'unverified-completion' as const, flaggedAt: '2025-09-01T00:00:00.000Z' } };
+    await repo.put(flagged);
+    const seen = statusRevision(flagged);
+    const reopened = {
+      ...flagged, status: 'todo' as const, statusReview: null,
+      statusEvidence: [{ claim: 'reopened' as const, raw: 'Reopened', source: 'lms-page' as const, provenance: flagged.provenance, observedAt: '2025-09-02T00:00:00.000Z' }],
+    };
+    await repo.put(reopened);
+    expect(await handleMessage({ type: 'confirm-completion', taskId: flagged.id, handedIn: true, seen })).toMatchObject({ updated: false });
+    expect((await repo.get(flagged.id))?.status).toBe('todo');
+
+    await repo.put(flagged);
+    expect(await handleMessage({ type: 'confirm-completion', taskId: flagged.id, handedIn: false, seen })).toEqual({ updated: true });
+    expect(await repo.get(flagged.id)).toMatchObject({ status: 'todo', statusReview: null, corrections: [{ field: 'status', correctedValue: 'todo' }] });
+  });
+
+  it('applies a deadline answer to the stored evidence, and refuses a stale one', async () => {
+    const repo = await tasksRepo();
+    await repo.put(task());
+    const answer = (resolution: Extract<Message, { type: 'resolve-deadline' }>['resolution']) =>
+      handleMessage({ type: 'resolve-deadline', taskId: task().id, resolution }) as Promise<{ updated: boolean; reason?: string }>;
+
+    expect(await answer({ kind: 'correct', date: '2025-10-20', time: '17:00', seen: [] })).toEqual({ updated: true });
+    const stored = await repo.get(task().id);
+    expect(stored?.deadlineDecision?.kind).toBe('correction');
+    expect(stored?.due).toMatchObject({ confidence: 'confirmed', zoneEvidence: 'explicit' });
+
+    expect(await answer({ kind: 'correct', date: '2025-02-30', time: null, seen: [] })).toMatchObject({ updated: false, reason: expect.stringMatching(/does not exist/) });
+    expect(await answer({ kind: 'use-source', readingId: 'gone', seen: [] })).toMatchObject({ updated: false, reason: expect.stringMatching(/have changed/) });
+    expect(await answer({ kind: 'reopen' })).toEqual({ updated: true });
+    expect((await repo.get(task().id))?.deadlineDecision).toBeNull();
+  });
+
   it('records each correction rather than replacing the previous one', async () => {
     const repo = await tasksRepo();
     await repo.put(task());
@@ -863,6 +909,58 @@ describe('building a checklist from assignment instructions', () => {
     const updated = await checklists.get(created.checklistId);
     expect(updated?.items.find((i) => i.id === first.id)?.done).toBe(true);
   });
+
+  it('keeps ticks and the student’s own items when the page is read again', async () => {
+    const page = (...lines: string[]) =>
+      stubContentScript({ content: { ...CONTENT, instructionBlocks: lines.map((text) => ({ kind: 'list-item', text })) } });
+    const build = () => handleMessage({ type: 'build-checklist', tabId: 7, taskId: null }) as Promise<{ checklistId: string }>;
+    page('Write between 900 and 1200 words.', 'Include a labelled sketch map.', 'Cite at least 3 sources in APA style.');
+    const { checklistId } = await build();
+    const checklists = new Repository(await openDatabase(), STORE.checklists, checklistSchema);
+    const [length, map] = (await checklists.get(checklistId))!.items;
+    for (const item of [length!, map!])
+      await handleMessage({ type: 'toggle-requirement', checklistId, requirementId: item.id, done: true });
+    await handleMessage({ type: 'add-requirement', checklistId, text: 'Ask a friend to proofread' });
+
+    page('Write between 1000 and 1500 words.', 'Include a labelled sketch map.', 'Upload one PDF file.');
+    expect((await build()).checklistId).toBe(checklistId);
+
+    expect((await checklists.all()).records).toHaveLength(1);
+    const { items } = (await checklists.get(checklistId))!;
+    expect(items.map(({ text, done, manual, change }) => [text, done, manual, change?.kind ?? null])).toEqual([
+      ['Write between 1000 and 1500 words.', true, false, 'reworded'],
+      ['Include a labelled sketch map.', true, false, null],
+      ['Cite at least 3 sources in APA style.', false, false, 'missing'],
+      ['Ask a friend to proofread', false, true, null],
+      ['Upload one PDF file.', false, false, 'new'],
+    ]);
+    expect(items[0]!.change?.previousText).toBe('Write between 900 and 1200 words.');
+
+    // An instruction still on the page cannot be removed; one the page dropped can.
+    const review = (item: Requirement, decision: 'keep' | 'remove') =>
+      handleMessage({
+        type: 'review-requirement', checklistId, requirementId: item.id, decision,
+        seen: { text: item.text, noticedAt: item.change?.noticedAt ?? null },
+      });
+    expect(await review(items[1]!, 'remove')).toEqual({ checklist: null });
+    expect(await review(items[2]!, 'remove')).toMatchObject({ checklist: { items: { length: 4 } } });
+
+    // A panel still showing 1000 to 1500 words cannot acknowledge a change after that.
+    page('Write between 1200 and 1800 words.', 'Include a labelled sketch map.', 'Upload one PDF file.');
+    await build();
+    expect(await review(items[0]!, 'keep')).toEqual({ checklist: null });
+    const current = (await checklists.get(checklistId))!.items[0]!;
+    expect(current).toMatchObject({ text: 'Write between 1200 and 1800 words.', change: { reviewed: false } });
+    expect(await review(current, 'keep')).toMatchObject({ checklist: { items: { 0: { change: { reviewed: true } } } } });
+  });
+
+  it('keeps a separate checklist for another page', async () => {
+    stubContentScript({ content: CONTENT });
+    const first = (await handleMessage({ type: 'build-checklist', tabId: 7, taskId: null })) as { checklistId: string };
+    stubContentScript({ content: { ...CONTENT, url: `${CONTENT.url.replace(/([?&]db=)\d+/, '')}&db=999` } });
+    const second = (await handleMessage({ type: 'build-checklist', tabId: 7, taskId: null })) as { checklistId: string };
+    expect(second.checklistId).not.toBe(first.checklistId);
+  });
 });
 
 describe('reviewing a draft against a checklist', () => {
@@ -1226,5 +1324,45 @@ describe('popup workspace relevance', () => {
     expect(state.connection).toBe('supported');
     expect(state.relevantSessionId).toBeNull();
     expect(popupActionsFor(state)).toContain('start-workspace');
+  });
+});
+
+describe('dates found in course text', () => {
+  const NEWS = 'https://mylearningspace.wlu.ca/d2l/lms/news/main.d2l?ou=363';
+  const announce = (text: string, tasks: CourseTask[] = []) => handleMessage({
+    type: 'extraction-result', requestId: '00000000-0000-4000-8000-000000000000', url: NEWS, course: null, tasks, content: null, warnings: [],
+    dateMentions: [{
+      text, courseId: task().courseId, links: [],
+      provenance: { ...task().provenance, sourceUrl: NEWS, pageType: 'announcements', capturedAt: '2026-10-01T16:00:00.000Z' },
+    }],
+  });
+  const title = 'Synthetic circuits lab';
+  const row = () => task({ title, due: { iso: '2026-10-20T03:59:00.000Z', raw: 'Due Oct 19, 2026 11:59 PM', zoneEvidence: 'assumed-local', timeAssumed: false, confidence: 'high' } });
+
+  it('are kept beside the date Brightspace shows, never in place of it', async () => {
+    await (await tasksRepo()).put(row());
+    await announce(`${title} is due October 14, 2026 at 11:59 PM.`);
+    const stored = (await (await tasksRepo()).get(row().id))!;
+    expect(stored.deadlineReadings?.map((entry) => [entry.source, entry.standing])).toEqual([['assignment-page', 'observed'], ['announcement', 'observed']]);
+    expect(stored.studentEdited).toBe(false);
+  });
+
+  it('change nothing when they name no known task', async () => {
+    await (await tasksRepo()).put(row());
+    await announce('Something else entirely is due October 14, 2026.');
+    expect(await (await tasksRepo()).get(row().id)).toEqual(row());
+  });
+
+  it('cannot carry an answer the student never gave', async () => {
+    await announce('Nothing here.', [{
+      ...row(), studentEdited: true,
+      statusEvidence: [{ claim: 'submitted', raw: 'x', source: 'student', observedAt: '2026-10-01T16:00:00.000Z' }],
+      corrections: [{ field: 'title', originalValue: 'a', correctedValue: 'b', correctedAt: '2026-10-01T16:00:00.000Z' }],
+      deadlineDecision: { kind: 'source', readingId: 'x', decidedAt: '2026-10-01T16:00:00.000Z', basis: [] },
+    }]);
+    const stored = (await (await tasksRepo()).get(row().id))!;
+    expect(stored).toMatchObject({ studentEdited: false, corrections: [] });
+    expect(stored.deadlineDecision ?? null).toBeNull();
+    expect(stored.statusEvidence ?? []).toEqual([]);
   });
 });

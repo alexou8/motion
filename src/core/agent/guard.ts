@@ -233,10 +233,12 @@ export function guardToolCall(call: ToolCall, refs: RefTables, ctx: GuardContext
 
     case 'read_assignment_instructions': {
       let tabId: number | undefined;
+      let tabUrl: string | undefined;
       if (call.tabRef) {
         const tab = refs.resolveTab(call.tabRef);
         if (!tab) return { kind: 'rejected', reason: `unknown tabRef "${call.tabRef}"` };
         tabId = tab.tabId;
+        tabUrl = tab.url;
       }
       const action = actionForTool(call.tool);
       const url = tabId === undefined
@@ -250,7 +252,7 @@ export function guardToolCall(call: ToolCall, refs: RefTables, ctx: GuardContext
         return { kind: 'rejected', reason: 'no observed assignment instructions are available to read' };
       return {
         kind: 'ok',
-        step: { id, title, action, input: tabId === undefined ? { url, destinationProvenance: 'observed-link', observedRelation: 'has-instructions' } : { tabId } },
+        step: { id, title, action, input: tabId === undefined ? { url, destinationProvenance: 'observed-link', observedRelation: 'has-instructions' } : { tabId, url: tabUrl } },
         decision: decide(action, ctx, call.tabRef ? restrictedFor(call.tabRef) : false),
       };
     }

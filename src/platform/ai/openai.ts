@@ -6,6 +6,7 @@
  * outlive a `forget()`).
  */
 
+import { assertWithinRequestLimit } from '@/core/ai/budget';
 import { redactSecrets } from '@/core/ai/redact';
 import { explainProviderError, timeoutMessage } from '@/core/ai/explain';
 import {
@@ -97,6 +98,7 @@ function buildBody(req: GenerateRequest, model: string, stream: boolean) {
     }] : []),
     ...req.messages.map((m) => ({ role: m.role, content: m.content })),
   ];
+  assertWithinRequestLimit([req.system, ...input.map(({ content }) => content)]);
   return {
     model,
     instructions: req.system,

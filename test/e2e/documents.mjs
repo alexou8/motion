@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { firstRunSettings } from './firstRun.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const dist = join(root, 'dist');
@@ -85,6 +86,7 @@ try {
   let [worker] = context.serviceWorkers();
   if (!worker) worker = await context.waitForEvent('serviceworker');
   const id = new URL(worker.url()).host;
+  await firstRunSettings(context);
   const panel = await context.newPage();
   panel.on('pageerror', (error) => errors.push(error.message));
   await panel.goto(`chrome-extension://${id}/src/sidepanel/index.html`);

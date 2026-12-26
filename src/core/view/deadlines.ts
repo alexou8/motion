@@ -1,8 +1,7 @@
 import type { CourseTask } from '../domain';
-import { isUndatedMaterial } from './coursework';
-
-/** Statuses that no longer belong in any deadline bucket. */
-const INACTIVE_STATUSES = new Set(['submitted', 'graded', 'archived']);
+import { civilTime, dayZone, deadlineInstant, isDated, reconcileDeadline, type VerdictOptions } from '../deadlines';
+import { belongsInDeadlines, isUndatedMaterial } from './coursework';
+import { deadlineNeedsAnswer } from './explainDeadline';
 
 export interface DeadlineBuckets {
   today: CourseTask[];
@@ -11,23 +10,18 @@ export interface DeadlineBuckets {
   needsReview: CourseTask[];
 }
 
-function calendarDay(date: Date, formatter: Intl.DateTimeFormat): number {
-  const parts = formatter.formatToParts(date);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-  return Math.floor(Date.UTC(get('year'), get('month') - 1, get('day')) / DAY_MS);
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-export function taskNeedsReview(task: CourseTask): boolean {
+/**
+ * Whether a date is in question, by everything on record about it. The lists,
+ * counts and badges all ask here, so none can call a date uncertain that the
+ * sources agree on, or certain when they do not.
+ */
+export function taskNeedsReview(task: CourseTask, options: VerdictOptions): boolean {
   if (isUndatedMaterial(task)) return false;
-  if (task.dueConflict) return true;
-  const { due } = task;
-  if (due.iso === null) return true;
-  if (due.confidence === 'medium' || due.confidence === 'low') return true;
-  if (due.timeAssumed) return true;
-  if (due.zoneEvidence === 'assumed-local') return true;
-  return false;
+  // Rows from before readings were kept hold a disagreement only in this field.
+  if (!task.deadlineReadings && task.dueConflict) return true;
+  const verdict = reconcileDeadline(task, options);
+  if (verdict.state === 'conflict' && deadlineNeedsAnswer(verdict, options.now, options.timeZone)) return true;
+  return verdict.due.iso === null || verdict.doubts.length > 0;
 }
 
 /**
@@ -39,29 +33,21 @@ export function taskNeedsReview(task: CourseTask): boolean {
 export function deadlineBuckets(tasks: CourseTask[], now: Date, timeZone: string): DeadlineBuckets {
   const buckets: DeadlineBuckets = { today: [], upcoming: [], overdue: [], needsReview: [] };
 
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  const today = calendarDay(now, formatter);
+  const today = civilTime(now.toISOString(), timeZone).day;
 
   for (const task of tasks) {
-    if (INACTIVE_STATUSES.has(task.status) || task.archived || isUndatedMaterial(task)) continue;
+    if (!belongsInDeadlines(task, now, timeZone)) continue;
 
-    if (taskNeedsReview(task)) {
+    if (!isDated(task.due) || taskNeedsReview(task, { now, timeZone })) {
       buckets.needsReview.push(task);
       continue;
     }
 
-    const due = new Date(task.due.iso as string);
-    const dueMs = due.getTime();
-
-    const dueDay = calendarDay(due, formatter);
-    if (dueMs < now.getTime()) {
+    // The same end and the same day as the Week view and reminders use.
+    const dueDay = civilTime(task.due.iso, dayZone(task.due, timeZone)).day;
+    if (deadlineInstant(task.due, timeZone) < now.getTime()) {
       buckets.overdue.push(task);
-    } else if (dueDay === today) {
+    } else if (dueDay <= today) {
       buckets.today.push(task);
     } else if (dueDay <= today + 7) {
       buckets.upcoming.push(task);

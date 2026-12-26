@@ -1,5 +1,7 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ApprovalRequest } from '../../core/policy';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { SentEntry } from '../../core/actor/contracts';
+import type { Checklist } from '../../core/domain';
+import { tierOf, type ApprovalRequest } from '../../core/policy';
 import type {
   AgentSession,
   ActivityEntry,
@@ -18,7 +20,8 @@ import {
 } from '../../ui/components';
 import { cn } from '../../ui/components/cn';
 import { useNow } from '../../ui/useNow';
-import type { MotionCommand } from '../bridge';
+import type { MotionBridge, MotionCommand } from '../bridge';
+import { ChecklistView } from './ChecklistView';
 
 /** Mirrors `sessionMessageSchema`'s cap so a long paste is stopped in the field. */
 export const MESSAGE_MAX_LENGTH = 4_000;
@@ -35,6 +38,8 @@ export interface SessionViewProps {
   state: PanelState;
   session: AgentSession;
   send: (command: MotionCommand) => void | Promise<boolean>;
+  /** Reads a stored artifact back; absent when the panel cannot reach a worker. */
+  request?: MotionBridge['request'];
   onBack: () => void;
   now: Date;
 }
@@ -183,30 +188,32 @@ function ConversationLog({
   // reads the finished turn once instead of re-announcing each partial chunk.
   return (
     <section aria-label="Conversation" className="grid gap-3">
-      <ol role="log" aria-live="polite" aria-busy={isStreaming} className="grid gap-3">
-        {session.conversation.map((entry) =>
-          entry.role === 'student' ? (
-            <li
-              key={entry.id}
-              className="ml-8 justify-self-end rounded bg-sunken px-3 py-2 text-sm text-ink whitespace-pre-wrap break-words"
-            >
-              <span className="sr-only">You: </span>
-              {entry.text}
-            </li>
-          ) : (
-            <li key={entry.id} className="text-sm text-ink whitespace-pre-wrap break-words">
+      <div role="log" aria-live="polite" aria-busy={isStreaming}>
+        <ol className="grid gap-3">
+          {session.conversation.map((entry) =>
+            entry.role === 'student' ? (
+              <li
+                key={entry.id}
+                className="ml-8 justify-self-end rounded bg-sunken px-3 py-2 text-sm text-ink whitespace-pre-wrap break-words"
+              >
+                <span className="sr-only">You: </span>
+                {entry.text}
+              </li>
+            ) : (
+              <li key={entry.id} className="text-sm text-ink whitespace-pre-wrap break-words">
+                <span className="sr-only">Motion: </span>
+                {entry.text}
+              </li>
+            ),
+          )}
+          {isStreaming ? (
+            <li className="text-sm text-ink whitespace-pre-wrap break-words">
               <span className="sr-only">Motion: </span>
-              {entry.text}
+              {liveReply || 'Motion is responding…'}
             </li>
-          ),
-        )}
-        {isStreaming ? (
-          <li className="text-sm text-ink whitespace-pre-wrap break-words">
-            <span className="sr-only">Motion: </span>
-            {liveReply || 'Motion is responding…'}
-          </li>
-        ) : null}
-      </ol>
+          ) : null}
+        </ol>
+      </div>
     </section>
   );
 }
@@ -440,8 +447,98 @@ function SourcesSection({
   );
 }
 
-function ArtifactsSection({ session }: { session: AgentSession }) {
+/**
+ * A stored checklist, read back from the worker. The panel holds no database
+ * handle, so what is shown is always what was saved.
+ */
+function ChecklistArtifact({
+  checklistId,
+  revision,
+  request,
+}: {
+  checklistId: string;
+  /** Changes when the session does, because a new reading updates the checklist in place. */
+  revision: string;
+  request: NonNullable<MotionBridge['request']>;
+}) {
+  const [checklist, setChecklist] = useState<Checklist | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  /** Raised to read the checklist again when the one on screen is out of date. */
+  const [reads, setReads] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    void request<Checklist>({ type: 'get-checklist', checklistId }).then((result) => {
+      if (!current) return;
+      if (result.ok && result.data) setChecklist(result.data);
+      else setError('Motion could not open this checklist. It may have been deleted.');
+    });
+    return () => {
+      current = false;
+    };
+  }, [checklistId, revision, reads, request]);
+
+  if (error)
+    return (
+      <p role="alert" className="mt-2 text-xs text-danger">
+        {error}
+      </p>
+    );
+  if (!checklist)
+    return (
+      <p role="status" className="mt-2 text-xs text-ink-muted">
+        Opening checklist…
+      </p>
+    );
+
+  const change = async (command: MotionCommand) => {
+    setNotice('');
+    if (command.type === 'review-requirement' || command.type === 'add-requirement') {
+      const saved = await request<{ checklist: Checklist | null }>(command);
+      if (saved.ok && saved.data?.checklist) setChecklist(saved.data.checklist);
+      else if (saved.ok) {
+        setNotice('This checklist changed after you opened it. Check the item again.');
+        setReads((count) => count + 1);
+      } else setError('Motion could not save that change.');
+      return;
+    }
+    if (command.type !== 'toggle-requirement') return;
+    const result = await request<{ updated: boolean }>(command);
+    if (!result.ok || !result.data?.updated) {
+      setError('Motion could not save that change.');
+      return;
+    }
+    setChecklist((latest) =>
+      latest
+        ? {
+            ...latest,
+            items: latest.items.map((item) =>
+              item.id === command.requirementId ? { ...item, done: command.done } : item,
+            ),
+          }
+        : latest,
+    );
+  };
+
+  return (
+    <>
+      <p role="status" className={notice ? 'mt-2 text-xs text-attention text-pretty' : 'sr-only'}>{notice}</p>
+      <ChecklistView embedded className="mt-2" checklist={checklist} send={change} />
+    </>
+  );
+}
+
+function ArtifactsSection({
+  session,
+  request,
+}: {
+  session: AgentSession;
+  request?: MotionBridge['request'];
+}) {
   if (session.artifacts.length === 0) return null;
+  // The newest checklist is the thing the student asked for; it starts open.
+  const newestChecklist = session.artifacts.filter((item) => item.kind === 'checklist').at(-1)?.id;
   return (
     <section className="grid gap-2" aria-labelledby="artifacts-title">
       <h2 className="text-md font-medium" id="artifacts-title">
@@ -450,12 +547,18 @@ function ArtifactsSection({ session }: { session: AgentSession }) {
       <ul className="grid gap-2">
         {session.artifacts.map((artifact) => (
           <li key={artifact.id}>
-            <details className="rounded border border-rule bg-surface px-3 py-2">
+            <details
+              className="rounded border border-rule bg-surface px-3 py-2"
+              open={artifact.id === newestChecklist}
+            >
               <summary className="cursor-pointer text-sm font-medium text-ink">
                 {artifact.title}{' '}
                 <span className="font-normal text-ink-muted">· {artifact.kind}</span>
               </summary>
               <p className="mt-2 text-xs text-ink-muted">Created {dateLabel(artifact.createdAt)}</p>
+              {artifact.kind === 'checklist' && request ? (
+                <ChecklistArtifact checklistId={artifact.refId} revision={session.updatedAt} request={request} />
+              ) : null}
             </details>
           </li>
         ))}
@@ -546,6 +649,56 @@ function safePayload(payload: Record<string, unknown>): string {
  * an "always allow" — there is no such control for this tier anywhere in the
  * product (ARCH D5).
  */
+/** Why an earlier answer was not used. */
+function AskedAgain({ reason }: { reason?: string }) {
+  return reason ? <p className="mb-2 text-sm text-attention text-pretty">{reason} Please review it again.</p> : null;
+}
+
+const SENT_NOTE = {
+  hidden: 'A value the page keeps hidden',
+  unreadable: 'An embedded frame Motion cannot read',
+} as const;
+
+/** More answers than fit on screen at once, so the student is told to scroll. */
+const LONG_LIST = 6;
+
+const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** What the control would send, read from the page when the question was asked. */
+function SentList({ sends, more }: { sends: readonly SentEntry[]; more: number }) {
+  const visible = sends.filter(({ kind }) => kind !== 'hidden');
+  const hidden = sends.filter(({ kind }) => kind === 'hidden');
+  const hiddenCount = hidden.length + more;
+  if (visible.length + hiddenCount === 0) return <p className="mt-2">Motion found nothing that this control would send.</p>;
+  return (
+    <section className="mt-2" aria-label="What it sends">
+      <p>
+        What it sends: {counted(visible.length, 'item', 'items')} you can check
+        {hiddenCount > 0 ? ` and ${counted(hiddenCount, 'value', 'values')} the page keeps hidden` : ''}.
+      </p>
+      {visible.length > LONG_LIST ? (
+        <p className="mt-1 font-medium text-attention">This is a long list. Scroll through all of it before you confirm.</p>
+      ) : null}
+      <dl className="mt-1 grid max-h-48 gap-1 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink [overflow-wrap:anywhere]" tabIndex={0}>
+        {[...visible, ...hidden].map((entry, index) => (
+          <div key={index}>
+            <dt className="text-ink-muted">{entry.name || 'Unnamed field'}</dt>
+            <dd className="whitespace-pre-wrap">
+              {entry.kind === 'hidden' || entry.kind === 'unreadable' ? SENT_NOTE[entry.kind] : entry.value || 'Empty'}
+              {entry.length && entry.length > entry.value.length ? `… (${entry.length} characters in all)` : null}
+            </dd>
+          </div>
+        ))}
+        {more > 0 ? (
+          <div>
+            <dt className="text-ink-muted">And {counted(more, 'more hidden value', 'more hidden values')}</dt>
+          </div>
+        ) : null}
+      </dl>
+    </section>
+  );
+}
+
 function ApprovalItem({
   approval,
   send,
@@ -556,8 +709,8 @@ function ApprovalItem({
   now: Date;
 }) {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const fresh =
-    approval.tier === 'fresh-confirmation' || (!approval.tier && approval.risk === 'high');
+  // Classified from the action, not from what the stored record says about itself.
+  const fresh = tierOf(approval.action) === 'fresh-confirmation';
   const expired =
     approval.status === 'expired' ||
     (approval.expiresAt !== null && new Date(approval.expiresAt).getTime() <= now.getTime());
@@ -592,11 +745,16 @@ function ApprovalItem({
           onConfirm={() => decide(true)}
           onDecline={() => decide(false)}
         >
-          <p>Target: {approval.target}</p>
+          <AskedAgain reason={approval.askedAgainBecause} />
+          <p className="[overflow-wrap:anywhere]">Target: {approval.target}</p>
           <p className="mt-2">Effect: {approval.effect}</p>
-          <pre className="mt-2 max-h-32 overflow-auto rounded-sm bg-sunken p-2 text-xs text-ink">
-            {safePayload(approval.payload)}
-          </pre>
+          {approval.reviewed ? (
+            <SentList sends={approval.sends ?? []} more={approval.sendsMore ?? 0} />
+          ) : (
+            <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-sunken p-2 text-xs text-ink">
+              {safePayload(approval.payload)}
+            </pre>
+          )}
         </ConfirmDialog>
       </li>
     );
@@ -605,6 +763,7 @@ function ApprovalItem({
   return (
     <li className="grid gap-2 rounded border border-attention bg-surface px-3 py-2 text-sm">
       <span className="text-ink text-pretty">{approval.summary}</span>
+      <AskedAgain reason={approval.askedAgainBecause} />
       <span className="text-xs text-ink-muted text-pretty">
         {approval.target} — {approval.effect}
       </span>
@@ -794,9 +953,9 @@ function SessionComposer({
   );
 }
 
-export function SessionView({ state, session, send, onBack, now }: SessionViewProps) {
+export function SessionView({ state, session, send, request, onBack, now }: SessionViewProps) {
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <SessionHeader state={state} session={session} onBack={onBack} />
       {state.corruptedRecords > 0 ? (
         <Callout variant="warning" title="Some information needs review">
@@ -808,10 +967,10 @@ export function SessionView({ state, session, send, onBack, now }: SessionViewPr
       <NeedsYouSection state={state} session={session} send={send} now={now} />
       <ConversationLog session={session} streaming={state.streaming} />
       <PlanSection session={session} />
+      <ArtifactsSection session={session} request={request} />
       <ActivitySection session={session} />
       <WorkspaceSection state={state} session={session} send={send} />
       <SourcesSection session={session} send={send} />
-      <ArtifactsSection session={session} />
       <SessionComposer state={state} session={session} send={send} />
     </div>
   );

@@ -22,7 +22,7 @@ export const quietHoursSchema = z.object({
 export const reminderPreferencesSchema = z.object({
   enabled: z.boolean(),
   /** A record keeps this forward-compatible with new TaskKind values. */
-  offsets: z.record(reminderOffsetPreferencesSchema),
+  offsets: z.record(z.string(), reminderOffsetPreferencesSchema),
   quietHours: quietHoursSchema,
 });
 export type ReminderPreferences = z.infer<typeof reminderPreferencesSchema>;

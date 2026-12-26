@@ -2,7 +2,7 @@
 
 Agent skills installed for this repository, at project scope for both Claude
 Code (`.claude/skills/`, symlinked) and Codex (`.agents/skills/`). Versions are
-pinned in [`skills-lock.json`](skills-lock.json).
+pinned in [`skills-lock.json`](../skills-lock.json).
 
 Installing a skill is not the point — applying it is. The "Applied to" column
 records where each one actually changed the work, and says so plainly when a

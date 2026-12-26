@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteDatabase, openDatabase } from '@/core/storage/db';
+import { applyReadings } from '@/core/deadlines';
+import { courseTaskSchema } from '@/core/domain';
 import { sessionRepository } from '@/core/storage/repositories';
+import { Repository } from '@/core/storage/repository';
+import { STORE } from '@/core/storage/schema';
 import { buildPanelState, discoveryBusy, PANEL_RECOVERY_INTERVAL_MS } from './panelState';
 
 const { recoverWorkflows } = vi.hoisted(() => ({ recoverWorkflows: vi.fn(async () => undefined) }));
@@ -95,6 +99,30 @@ describe('panel agent state', () => {
     const state = await buildPanelState();
 
     expect(state.streaming).toBeNull();
+  });
+
+  it('puts a date two sources agree on under its day, not under review', async () => {
+    const provenance = {
+      sourceUrl: 'https://school.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=1&db=1', pageTitle: 'Synthetic page',
+      platformId: 'd2l', pageType: 'assignment' as const, capturedAt: NOW, extractionVersion: 2,
+    };
+    const due = {
+      iso: new Date(Date.now() + 3 * 86_400_000).toISOString(), raw: 'Due 8:00 AM', zoneEvidence: 'assumed-local' as const,
+      timeAssumed: false, confidence: 'high' as const, lastObservedAt: NOW,
+    };
+    const options = { now: new Date(NOW), timeZone: 'UTC' };
+    const row = (id: string, ...sources: ('assignment-page' | 'calendar')[]) => applyReadings(courseTaskSchema.parse({
+      id, courseId: 'c', title: `Synthetic ${id}`, kind: 'assignment', provenance, createdAt: NOW, updatedAt: NOW, deadlineReadings: [],
+      due: { iso: null, raw: '', zoneEvidence: 'none', confidence: 'low' },
+    }), sources.map((source) => ({ source, channel: source, role: 'due' as const, standing: 'observed' as const, due, provenance })), options);
+    const db = await openDatabase();
+    const tasks = new Repository(db, STORE.tasks, courseTaskSchema);
+    await tasks.put(row('agreed', 'assignment-page', 'calendar'));
+    await tasks.put(row('alone', 'calendar'));
+
+    const { deadlines } = await buildPanelState();
+    expect(deadlines.upcoming).toEqual(['agreed']);
+    expect(deadlines.needsReview).toEqual(['alone']);
   });
 
   it('checks configured cloud readiness without fetching its model catalogue', async () => {

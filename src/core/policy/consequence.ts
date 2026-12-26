@@ -27,6 +27,11 @@ const SAVE_DRAFT_LIKE = /\bsave\s*(a\s*)?draft\b/i;
 const PUBLISH_LIKE = /\b(publish|finalize|finalise)\b/i;
 const SUBMIT_LIKE = /\b(submit|finish|complete)\b/i;
 
+/** Whether a control of this type sends its form when pressed. An image input is a submit button too. */
+export function isSubmitType(type: string | undefined): boolean {
+  return ['submit', 'image'].includes((type ?? '').toLowerCase());
+}
+
 /**
  * Classifies a clickable element by the action it would charge, per ARCH.md
  * D5/D7. Pure and conservative: an ambiguous submit-shaped control (a
@@ -40,7 +45,7 @@ export function classifyElementConsequence(descriptor: ElementConsequenceDescrip
 
   const label = descriptor.label ?? '';
   const isSubmitShaped =
-    (descriptor.type ?? '').toLowerCase() === 'submit' ||
+    isSubmitType(descriptor.type) ||
     (descriptor.formMethod ?? '').toLowerCase() === 'post';
 
   if (SEND_LIKE.test(label)) {

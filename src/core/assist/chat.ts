@@ -13,6 +13,8 @@ export interface ChatInput {
   headings: string[];
   question: string;
   history: { role: 'student' | 'motion'; text: string }[];
+  /** Room for earlier turns. The newest are kept. */
+  maxHistoryChars?: number;
 }
 
 export const CHAT_PAGE_CHAR_LIMIT = 12_000;
@@ -25,12 +27,15 @@ export function composeChatPrompt(input: ChatInput): { instruction: string; cont
     label: 'the course page',
     text: pageText + (page.join('\n').length > CHAT_PAGE_CHAR_LIMIT ? '\n[page text truncated]' : ''),
   }];
-  if (input.history.length > 0) {
-    context.push({
-      label: 'earlier conversation',
-      text: input.history.map((turn) => `${turn.role === 'student' ? 'Student' : 'Motion'}: ${turn.text}`).join('\n'),
-    });
+  const turns: string[] = [];
+  let room = input.maxHistoryChars ?? Infinity;
+  for (const turn of [...input.history].reverse()) {
+    const line = `${turn.role === 'student' ? 'Student' : 'Motion'}: ${turn.text}`;
+    if (line.length > room) break;
+    room -= line.length;
+    turns.unshift(line);
   }
+  if (turns.length > 0) context.push({ label: 'earlier conversation', text: turns.join('\n') });
   return {
     context,
     instruction: [

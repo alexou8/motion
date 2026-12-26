@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -89,6 +89,28 @@ for (const [name, mutate, error] of [
       writeFileSync(join(dir, 'example.test.js'), 'synthetic fixture');
     },
     /Development file/,
+  ],
+  [
+    'web demo page',
+    (dir) => {
+      mkdirSync(join(dir, 'demo'));
+      writeFileSync(join(dir, 'demo/course.html'), '<!doctype html>');
+    },
+    /Web demo file/,
+  ],
+  [
+    'web demo host in the adapter',
+    (dir) => {
+      writeFileSync(join(dir, 'assets/adapter.js'), 'const hosts = [/^lms\\.motion-demo\\.example$/i];');
+    },
+    /Web demo code/,
+  ],
+  [
+    'web demo globals',
+    (dir) => {
+      writeFileSync(join(dir, 'assets/actor.js'), 'globalThis.__MOTION_DEMO_LOCATION__.href;');
+    },
+    /Web demo code/,
   ],
   [
     'source map',

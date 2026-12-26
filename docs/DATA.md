@@ -81,7 +81,64 @@ than quietly resolving against the browser's zone is the difference between a
 time a student can trust and one that is wrong twice a year — and around a DST
 boundary, a "11:59 PM" deadline can land an hour off.
 
-Anything below `high` is presented as needing review, not as fact.
+A date below `high`, or with an assumed zone, is presented as needing review until
+another source settles it, not as fact.
+
+## Every date is kept, and compared on read
+
+`tasks.deadlineReadings` holds one entry per date per source: assignment page,
+course calendar, content text, announcement, or the student. Each entry has:
+
+```
+source, channel     who said it, and the page or field that can replace it
+due                 the parsed date, its exact wording and confidence
+standing            observed, suggested (offered only) or dismissed
+match               why text was matched to this task
+provenance          the page it came from
+firstObservedAt     when Motion first and last read it
+lastObservedAt
+supersededAt / By   set when the same source later gave another date
+```
+
+`deadlineDecision` records which reading the student settled on and which ones
+they had seen, so a later date is raised again. The verdict (agreed, conflict,
+moved or uncertain) is not stored. `src/core/deadlines` works it out from the
+readings. `undatedDue` keeps what the row said before it had any date, so undoing
+the only one leaves the task undated again.
+
+Migration 5 imports `dueHistory` as closed readings, each linked to the date that
+replaced it. Only the last date Learn showed, and the student's own, stay open. A task keeps at most 60. See
+[ADR 0011](adr/0011-deadlines-and-completion-as-evidence.md).
+
+## Completion is evidence too
+
+`tasks.statusEvidence` holds up to 10 claims (submitted, graded, in progress,
+not submitted, reopened), each with its wording, source and time. A page with no
+recognisable status adds nothing. Migration 5 re-derived claims for old records
+where the wording was kept. A completion without any is marked
+`statusReview: unverified-completion` until the student answers. A submission
+seen before a reopening never completes the task again, whichever page showed it.
+
+## Answers carry what was on screen
+
+An answer about a completion, a deadline or a changed checklist item includes
+the evidence the panel was showing. The worker compares it inside the same
+transaction and refuses it if a page has been read since.
+
+## What an approval keeps
+
+While a question is open, `approvals.sends` holds the names and up to 300
+characters of each value the form would send, for the dialog to show. Values in
+password fields, hidden fields and fields the page keeps out of sight are never
+copied; up to 20 are named and `approvals.sendsMore` counts the rest. The list is removed when the student answers
+or the question expires. The stored fingerprint is a digest and contains no text.
+
+## Checklists follow their page
+
+Reading an assignment again updates its checklist. An item keeps its tick and
+gains `change` (`new`, `reworded` or `missing`, with the earlier wording) until
+the student settles it. Items with `manual: true` were added by the student and
+are never changed by a rescan.
 
 ## Corrections are additive
 
@@ -92,7 +149,8 @@ corrections: [{ field, originalValue, correctedValue, correctedAt }]
 studentEdited: true
 ```
 
-`studentEdited` stops a later rescan from overwriting the student's answer. The
+A later rescan does not overwrite the corrected field. Correcting one field does
+not freeze the others. The
 original is retained so a mistaken correction is recoverable, and so Motion can
 tell whether its parser or the student was right when they later disagree.
 

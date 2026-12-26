@@ -80,6 +80,91 @@ export const snapshotResultSchema = z
   .strict();
 export type SnapshotResult = z.infer<typeof snapshotResultSchema>;
 
+/* ---------------- what an approval was given for ---------------- */
+
+/**
+ * A fingerprint of the control a student was asked about, taken from the live
+ * page when the question was asked and compared again at the instant of acting.
+ *
+ * A handle only says "the same element". The page can give that element a new
+ * label, point its form somewhere else or change what the form would send, and
+ * the student approved the thing as it was, not the element.
+ */
+export const reviewedTargetSchema = z
+  .object({
+    /** What Motion would do to it. */
+    request: z.enum(['click', 'fill', 'select', 'toggle']),
+    origin: z.string().max(300),
+    /** The course page, by course and item id, without view parameters. */
+    page: z.string().max(2_000),
+    role: elementRoleSchema,
+    tag: z.string().min(1).max(100),
+    type: z.string().max(100).optional(),
+    label: z.string().max(MAX_LABEL_LENGTH),
+    name: z.string().max(MAX_LABEL_LENGTH).optional(),
+    formMethod: z.string().max(20).optional(),
+    /** Where the form, or the link, goes, with the course and item it names. */
+    destination: z.string().max(2_000).optional(),
+    /** A digest of the values the action would send or replace. Never the values. */
+    contents: z.string().max(100),
+  })
+  .strict();
+export type ReviewedTarget = z.infer<typeof reviewedTargetSchema>;
+
+export const reviewTargetRequestSchema = z
+  .object({
+    type: z.literal('motion:review-target'),
+    snapshotId: z.string().min(1),
+    handle: z.string().min(1),
+    request: reviewedTargetSchema.shape.request,
+  })
+  .strict();
+
+/** The most answers a question lists. A form with more is not put to the student at all. */
+export const MAX_SENT_ENTRIES = 200;
+/** The most hidden entries named one by one. The rest are counted. */
+export const MAX_SENT_HIDDEN = 20;
+export const MAX_SENT_PREVIEW = 300;
+
+/**
+ * One thing a click would send, for the student to read before answering. It is
+ * kept apart from the fingerprint, and only while the question is open.
+ */
+export const sentEntrySchema = z
+  .object({
+    name: z.string().max(200),
+    /** `hidden` and `unreadable` say that something is sent, never what. */
+    kind: z.enum(['text', 'file', 'button', 'editor', 'hidden', 'unreadable']),
+    value: z.string().max(MAX_SENT_PREVIEW),
+    /** The full length, when `value` is only the start. */
+    length: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type SentEntry = z.infer<typeof sentEntrySchema>;
+
+export const reviewTargetResultSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    target: reviewedTargetSchema,
+    sends: z.array(sentEntrySchema).max(MAX_SENT_ENTRIES + MAX_SENT_HIDDEN).optional(),
+    /** Hidden entries that `sends` does not name. */
+    sendsMore: z.number().int().positive().optional(),
+  }).strict(),
+  z.object({ ok: z.literal(false), message: z.string().max(500) }).strict(),
+]);
+export type ReviewTargetResult = z.infer<typeof reviewTargetResultSchema>;
+
+/** What differs, in words for the student, or null when nothing does. */
+export function changeSinceReview(reviewed: ReviewedTarget, live: ReviewedTarget): string | null {
+  if (reviewed.origin !== live.origin || reviewed.page !== live.page) return 'the tab is now on a different page';
+  if (reviewed.label !== live.label) return `the control now says \u201c${live.label || 'nothing'}\u201d`;
+  if (reviewed.destination !== live.destination || reviewed.formMethod !== live.formMethod)
+    return 'it now sends to a different place';
+  if (reviewed.contents !== live.contents) return 'what it would send has changed';
+  const rest = ['request', 'role', 'tag', 'type', 'name'] as const;
+  return rest.some((key) => reviewed[key] !== live[key]) ? 'it is now a different kind of control' : null;
+}
+
 /* ---------------- act ---------------- */
 
 /**
@@ -156,7 +241,12 @@ export const ACTOR_PORT_NAME = 'motion-actor';
 export const actorAuthorizationSchema = z.object({
   nonce: z.string().uuid(),
   consequentialCapability: z.string().uuid().optional(),
-}).strict();
+  /** What the student approved. The actor acts only if the page still matches it. */
+  reviewed: reviewedTargetSchema.optional(),
+}).strict().refine(
+  (value) => value.consequentialCapability === undefined || value.reviewed !== undefined,
+  'A consequential action must say what was reviewed.',
+);
 export type ActorAuthorization = z.infer<typeof actorAuthorizationSchema>;
 
 export const authorizedActorRequestSchema = z.discriminatedUnion('type', [
@@ -181,6 +271,8 @@ export const actErrorCodeSchema = z.enum([
   'refused-restricted-context',
   'refused-consequential',
   'refused-navigation',
+  /** The page no longer matches what the student approved. */
+  'changed-since-review',
   'invalid-option',
   'internal-error',
 ]);

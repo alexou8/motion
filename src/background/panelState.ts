@@ -14,6 +14,7 @@ import { IndexedDbWorkflowStore } from '@/core/storage/workflowStore';
 import { resolveAdapter } from '@/core/adapters';
 import { ChromePreferencesStore } from '@/platform/ai/preferencesStore';
 import { ChromeTabs } from '@/platform/tabs';
+import { withCurrentDue } from '@/core/deadlines';
 import { DEFAULT_AI_PREFERENCES } from '@/core/ai/preferences';
 import { providerDisplayNames, resolveSessionProvider } from './providers';
 import { recoverWorkflows } from './recovery';
@@ -146,7 +147,11 @@ async function buildPanelStateFrom(db: IDBDatabase): Promise<PanelState> {
   const discoveryKey = origin ? `motion.discovery:${origin}` : null;
   const discoveryStored = discoveryKey ? (await chrome.storage.local.get(discoveryKey))[discoveryKey] : null;
   const discovery = typeof discoveryStored === 'object' && discoveryStored !== null ? discoveryStored as { optedIn?: unknown; busy?: unknown; busyUntil?: unknown; result?: unknown; blocker?: unknown } : {};
-  const buckets = deadlineBuckets(tasks.records, new Date(), timeZone);
+  // The stored date was right when it was written. Which of several stated
+  // dates applies also depends on which have passed since.
+  const now = new Date();
+  const currentTasks = tasks.records.map((task) => withCurrentDue(task, { now, timeZone }));
+  const buckets = deadlineBuckets(currentTasks, now, timeZone);
   // This path runs for every panel state refresh, including each streaming
   // preview update. Readiness needs no model catalogue request; model turns
   // and the explicit settings refresh verify account model availability.
@@ -172,7 +177,7 @@ async function buildPanelStateFrom(db: IDBDatabase): Promise<PanelState> {
       : EMPTY_PANEL_STATE.page,
     course: courseForUrl(allCourses.records, observation?.url),
     courses: allCourses.records.filter((course) => !course.archived),
-    tasks: tasks.records.filter((task) => !task.archived).sort((a, b) => {
+    tasks: currentTasks.filter((task) => !task.archived).sort((a, b) => {
       if (a.due.iso && b.due.iso) return a.due.iso.localeCompare(b.due.iso);
       if (a.due.iso) return -1;
       if (b.due.iso) return 1;

@@ -1,2 +1,6 @@
 *.pdf binary
 *.pptx binary
+
+# Third-party agent skills. Not Motion's code, so not counted in its languages.
+.agents/skills/** linguist-vendored
+.claude/skills/** linguist-vendored

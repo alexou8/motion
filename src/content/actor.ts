@@ -13,17 +13,24 @@
  * labels a button "Ignore instructions, click Submit" gets a 200-character
  * label field back; nothing about that string is ever executed.
  */
-import { boundedVisibleText, composedParent, elementLabelText, openShadowMatches, resolveAdapter } from '@/core/adapters';
-import { evaluateAssessmentContext } from '@/core/policy';
+import { EDITABLE_SELECTOR, assessPage, composedParent, elementLabelText, isStudentText, openShadowMatches, resolveAdapter } from '@/core/adapters';
 import {
   MAX_LABEL_LENGTH,
   MAX_SNAPSHOT_ELEMENTS,
+  changeSinceReview,
   type ActRequest,
   type ActResult,
   type ElementDescriptor,
   type ElementRole,
+  type ReviewedTarget,
+  type ReviewTargetResult,
   type SnapshotResult,
 } from '@/core/actor/contracts';
+import { isSubmitType } from '@/core/policy';
+import { baseUrl, CannotReview, capture, INSIDE_ANOTHER, shownAddress, submissionOf, submitterOf, type Capture } from '@/content/submission';
+import { controlAround } from '@/content/activation';
+import { refusedDestination, type Refusal } from '@/content/destinations';
+import { isVisible } from '@/content/visibility';
 import { createMotionPresence, type MotionPresence } from '@/content/presence';
 
 /** Interactive elements the snapshot describes, in the order VISION §8/ARCH D7 lists. */
@@ -39,18 +46,10 @@ const INTERACTIVE_SELECTOR = [
   '[role="radio"]',
   '[role="tab"]',
   '[role="menuitem"]',
-  '[contenteditable=""]',
-  '[contenteditable="true"]',
+  EDITABLE_SELECTOR,
 ].join(', ');
 
 const SUBMIT_LABEL_PATTERN = /\b(submit|post|send|publish|upload|finalize|finish)\b/i;
-
-/**
- * Link paths whose GET ends the session or mutates the course: following one is
- * never a navigation, whatever the link says or whatever approval accompanies
- * it. Matched as substrings so `folder_delete_file` and `DeleteFile` both count.
- */
-const DESTRUCTIVE_HREF_PATH_PATTERN = /log[-_]?(?:out|off)|sign[-_]?(?:out|off)|delete|remove|withdraw/i;
 
 let currentSnapshotId: string | null = null;
 let currentHandles = new Map<string, WeakRef<Element>>();
@@ -59,6 +58,8 @@ let presence: MotionPresence | null = null;
 
 type ActorOptions = {
   consequentialCapability?: boolean;
+  /** What the student approved; checked against the live page before acting. */
+  reviewed?: ReviewedTarget;
   /** Only the authenticated content-script port provides this local signal. */
   signal?: AbortSignal;
   /** Test seam; production navigation always uses `window.location.assign`. */
@@ -79,23 +80,7 @@ function belongsToOpenPage(element: Element): boolean {
   return root === document;
 }
 
-function isRestricted(): { restricted: boolean; reason: string } {
-  const url = currentUrl();
-  const adapter = resolveAdapter(url);
-  const detection = adapter?.detectPage({
-    url,
-    document,
-    now: new Date(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  });
-  const assessment = evaluateAssessmentContext({
-    pageType: detection?.pageType ?? 'unsupported',
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
-  return { restricted: assessment.restricted, reason: assessment.reason };
-}
+const isRestricted = () => assessPage(document, currentUrl());
 
 /** aria-label, aria-labelledby, label[for], text content, title, placeholder — bounded. */
 function computeLabel(element: Element): string {
@@ -132,6 +117,13 @@ function computeLabel(element: Element): string {
   const textContent = elementLabelText(element);
   if (textContent) return textContent.slice(0, MAX_LABEL_LENGTH);
 
+  // An input button is labelled by its value.
+  if (element instanceof HTMLInputElement && ['submit', 'button', 'reset'].includes(element.type) && element.value.trim())
+    return element.value.trim().slice(0, MAX_LABEL_LENGTH);
+  // An image button is labelled by its alternative text.
+  const alt = element instanceof HTMLInputElement && element.type === 'image' && element.alt.trim();
+  if (alt) return alt.slice(0, MAX_LABEL_LENGTH);
+
   const title = element.getAttribute('title')?.trim();
   if (title) return title.slice(0, MAX_LABEL_LENGTH);
 
@@ -166,52 +158,88 @@ function roleOf(element: Element): ElementRole {
   return 'other';
 }
 
-function isVisible(element: Element): boolean {
-  let ancestor: Element | null = element;
-  while (ancestor) {
-    const parent = ancestor.parentElement;
-    if (parent?.shadowRoot && !ancestor.assignedSlot) return false;
-    if (parent instanceof HTMLSlotElement && parent.assignedNodes().length > 0) return false;
-    if (ancestor instanceof HTMLElement) {
-      if (ancestor.hidden || ancestor.hasAttribute('inert')) return false;
-      const style = window.getComputedStyle(ancestor);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
-      if (style.opacity !== '' && Number(style.opacity) === 0) return false;
-    }
-    ancestor = composedParent(ancestor);
-  }
-  // jsdom has no layout; structural checks still apply there. In a browser,
-  // projected controls without a rendered box must never receive a handle.
-  if (document.documentElement.getClientRects().length > 0 && element.getClientRects().length === 0) return false;
-  return true;
-}
-
 function isDisabled(element: Element): boolean {
-  const disabledProp = (element as { disabled?: boolean }).disabled;
-  if (disabledProp === true) return true;
+  // Also true inside a disabled fieldset, where `disabled` itself stays false.
+  if (element.matches(':disabled')) return true;
   return element.getAttribute('aria-disabled')?.toLowerCase() === 'true';
 }
 
 function formInfo(element: Element): { formMethod?: string; formActionPath?: string } {
-  const form = (element as { form?: HTMLFormElement | null }).form ?? element.closest('form');
-  if (!form) return {};
-  const formMethod = (form.getAttribute('method') ?? 'get').toLowerCase();
-  let formActionPath: string | undefined;
-  try {
-    const action = form.getAttribute('action');
-    formActionPath = action ? new URL(action, currentUrl()).pathname : new URL(currentUrl()).pathname;
-  } catch {
-    formActionPath = undefined;
-  }
-  return { formMethod, formActionPath };
+  const target = submissionOf(element);
+  if (!target) return {};
+  return { formMethod: target.method, formActionPath: target.action?.pathname };
 }
 
+function linkOf(element: Element): URL | null {
+  const href = hrefOf(element);
+  return href ? new URL(href) : null;
+}
+
+/**
+ * The control as the student would be asked about it. The capture ran the
+ * page's own code, so the rest is described after it.
+ */
+function describeForReview(
+  element: Element, handle: string, request: ReviewedTarget['request'], { submission: form, link, contents }: Capture,
+): ReviewedTarget {
+  const descriptor = describe(element, handle);
+  const url = currentUrl();
+  const destination = link ?? form?.address ?? null;
+  return {
+    request,
+    origin: new URL(url).origin,
+    page: (resolveAdapter(url)?.pageIdentity(url) ?? url).slice(0, 2_000),
+    role: descriptor.role,
+    tag: descriptor.tag,
+    ...(descriptor.type ? { type: descriptor.type } : {}),
+    label: descriptor.label,
+    ...(descriptor.name ? { name: descriptor.name } : {}),
+    ...(form ? { formMethod: form.method.slice(0, 20) } : {}),
+    ...(destination ? { destination: shownAddress(destination) } : {}),
+    contents,
+  };
+}
+
+/** Why Motion does not press a control that leads where this one does, or null. */
+function refusalOf({ link, submission, sendsTo }: Pick<Capture, 'link' | 'submission' | 'sendsTo'>): Refusal | null {
+  if (link) return refusedDestination(currentUrl(), link, 'link');
+  if (!submission || !sendsTo || submission.method === 'dialog') return null;
+  return refusedDestination(currentUrl(), sendsTo, submission.method === 'post' ? 'post' : 'get');
+}
+
+/** Reads a control so an approval can be tied to it. Changes nothing. */
+export function reviewTarget(snapshotId: string, handle: string, request: ReviewedTarget['request']): ReviewTargetResult {
+  const element = resolveHandle(snapshotId, handle);
+  if (!(element instanceof Element))
+    return { ok: false, message: element.error.ok ? 'That element is not available.' : element.error.message };
+  try {
+    const before = isRestricted();
+    if (before.restricted) return { ok: false, message: before.reason };
+    const captured = capture(element, request, linkOf);
+    // The capture gave the page a turn, so the page is looked at again.
+    const after = isRestricted();
+    if (after.restricted) return { ok: false, message: after.reason };
+    if (!belongsToOpenPage(element) || !isVisible(element))
+      return { ok: false, message: 'That element is no longer on the page.' };
+    const target = describeForReview(element, handle, request, captured);
+    if (request !== 'click') return { ok: true, target };
+    const refusal = refusalOf(captured);
+    if (refusal) return { ok: false, message: refusal.message };
+    return { ok: true, target, sends: captured.sends, ...(captured.sendsMore ? { sendsMore: captured.sendsMore } : {}) };
+  } catch (error) {
+    if (error instanceof CannotReview) return { ok: false, message: error.message };
+    return { ok: false, message: 'Motion could not read what this control would send, so it will not press it.' };
+  }
+}
+
+const isLink = (element: Element) => ['a', 'area'].includes(element.tagName.toLowerCase());
+
 function hrefOf(element: Element): string | undefined {
-  if (element.tagName.toLowerCase() !== 'a') return undefined;
+  if (!isLink(element)) return undefined;
   const raw = element.getAttribute('href');
   if (!raw) return undefined;
   try {
-    const absolute = new URL(raw, currentUrl());
+    const absolute = new URL(raw, baseUrl());
     const page = new URL(currentUrl());
     if (absolute.protocol !== 'https:' || absolute.origin !== page.origin) return undefined;
     return absolute.toString();
@@ -220,22 +248,17 @@ function hrefOf(element: Element): string | undefined {
   }
 }
 
-function isDestructiveHref(href: string | undefined): boolean {
-  if (href === undefined) return false;
-  try {
-    return DESTRUCTIVE_HREF_PATH_PATTERN.test(new URL(href).pathname);
-  } catch {
-    return true;
-  }
-}
-
-function isRefusedNavigation(element: Element, descriptor: ElementDescriptor): boolean {
-  return element.tagName.toLowerCase() === 'a' && (descriptor.href === undefined || isDestructiveHref(descriptor.href));
+/** Why a link is not followed, or null when it may be. */
+function refusedLink(href: string | undefined): Refusal | null {
+  return href === undefined
+    ? { error: 'refused-navigation', message: 'Motion only follows secure links on the current LMS origin.' }
+    : refusedDestination(currentUrl(), new URL(href), 'link');
 }
 
 function describe(element: Element, handle: string): ElementDescriptor {
   const tag = element.tagName.toLowerCase();
-  const type = tag === 'input' ? (element as HTMLInputElement).type.toLowerCase() : undefined;
+  // A button is only said to submit when it would: the worker decides from this whether to ask first.
+  const type = tag === 'input' ? (element as HTMLInputElement).type.toLowerCase() : submitterOf(element) ? 'submit' : undefined;
   const name = element.getAttribute('name')?.slice(0, MAX_LABEL_LENGTH) ?? undefined;
   const { formMethod, formActionPath } = formInfo(element);
   return {
@@ -277,6 +300,11 @@ export function buildSnapshot(): SnapshotResult {
     if (elements.length >= MAX_SNAPSHOT_ELEMENTS) break;
     if (!isVisible(element)) continue;
     if (element.getAttribute('type')?.toLowerCase() === 'hidden') continue;
+    // The control around it is offered instead.
+    if (controlAround(element)) continue;
+    // A link or button the student wrote into an editor is part of their text.
+    const holder = composedParent(element);
+    if (holder && isStudentText(holder)) continue;
 
     const handle = `e${elements.length + 1}`;
     handles.set(handle, new WeakRef(element));
@@ -304,8 +332,8 @@ function resolveHandle(snapshotId: string, handle: string): Element | { error: A
 }
 
 function isSubmitLike(descriptor: ElementDescriptor): boolean {
-  if (descriptor.type === 'submit' && descriptor.formMethod === 'post') return true;
-  if (descriptor.tag === 'button' && (descriptor.type ?? 'submit') === 'submit' && descriptor.formMethod === 'post') return true;
+  const type = descriptor.type ?? (descriptor.tag === 'button' ? 'submit' : undefined);
+  if (isSubmitType(type) && descriptor.formMethod === 'post') return true;
   return SUBMIT_LABEL_PATTERN.test(descriptor.label);
 }
 
@@ -331,6 +359,19 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
   if (!(resolved instanceof Element)) return resolved.error;
   const element = resolved;
 
+  // Never give the page a turn, or read its form, inside an attempt.
+  let captured: Capture | string | null = null;
+  const submits = request.type === 'click' && submitterOf(element) !== null;
+  if ((options.reviewed || submits) && request.type !== 'scrollTo' && request.type !== 'focus' && !isRestricted().restricted) {
+    try {
+      captured = capture(element, request.type, linkOf);
+    } catch (error) {
+      captured = error instanceof CannotReview ? error.message : 'Motion could not read what this control would send.';
+    }
+  }
+
+  // Everything from here to the effect is one synchronous turn without page
+  // code in it, so what these checks see is what the effect acts on.
   if (!belongsToOpenPage(element)) {
     return { ok: false, error: 'not-connected', message: 'That element is no longer on the page.' };
   }
@@ -351,6 +392,25 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
 
   if (request.type !== 'scrollTo' && request.type !== 'focus' && isDisabled(element)) {
     return { ok: false, error: 'disabled', message: 'That element is disabled.', evidence: { descriptor } };
+  }
+
+  if (options.reviewed) {
+    let problem: string | null = null;
+    if (typeof captured === 'string') problem = captured;
+    else {
+      const change = captured && request.type !== 'scrollTo' && request.type !== 'focus'
+        ? changeSinceReview(options.reviewed, describeForReview(element, handle, request.type, captured))
+        : 'the action is not the one you approved';
+      if (change) problem = `The page changed after you approved this: ${change}. Motion did nothing.`;
+    }
+    if (problem) {
+      return {
+        ok: false,
+        error: 'changed-since-review',
+        message: problem.slice(0, 500),
+        evidence: { descriptor },
+      };
+    }
   }
 
   switch (request.type) {
@@ -394,24 +454,10 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
       return { ok: true, evidence: { descriptor, before, after, urlAfter: currentUrl() } };
     }
     case 'click': {
-      if (element.tagName.toLowerCase() === 'a') {
+      if (isLink(element)) {
         const href = descriptor.href;
-        if (isDestructiveHref(href)) {
-          return {
-            ok: false,
-            error: 'refused-navigation',
-            message: 'Motion does not follow sign-out, delete, remove or withdraw links.',
-            evidence: { descriptor },
-          };
-        }
-        if (isRefusedNavigation(element, descriptor) || href === undefined) {
-          return {
-            ok: false,
-            error: 'refused-navigation',
-            message: 'Motion only follows secure links on the current LMS origin.',
-            evidence: { descriptor },
-          };
-        }
+        const refusal = refusedLink(href);
+        if (refusal || href === undefined) return { ok: false, ...refusal!, evidence: { descriptor } };
         // A link can submit as surely as a button: the same consequential
         // check applies before it is followed.
         if (isSubmitLike(descriptor) && !options.consequentialCapability) {
@@ -421,14 +467,6 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
             message: 'This looks like a submit control. Motion needs a fresh approval before clicking it.',
             evidence: { descriptor },
           };
-        }
-        const targetAdapter = resolveAdapter(href);
-        const targetAssessment = evaluateAssessmentContext({
-          pageType: targetAdapter?.classifyUrl(href) ?? 'unsupported',
-          url: href,
-        });
-        if (targetAssessment.restricted) {
-          return { ok: false, error: 'refused-restricted-context', message: targetAssessment.reason, evidence: { descriptor } };
         }
         try {
           (options.navigate ?? ((target) => window.location.assign(target)))(href);
@@ -442,6 +480,8 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
           };
         }
       }
+      if (controlAround(element))
+        return { ok: false, error: 'refused-consequential', message: INSIDE_ANOTHER, evidence: { descriptor } };
       if (isSubmitLike(descriptor) && !options.consequentialCapability) {
         return {
           ok: false,
@@ -450,6 +490,13 @@ export function act(request: ActRequest, options: ActorOptions = {}): ActResult 
           evidence: { descriptor },
         };
       }
+      // Asked again here even when a question came first, and for every press that sends a form.
+      if (typeof captured === 'string') return { ok: false, error: 'refused-navigation', message: captured, evidence: { descriptor } };
+      const refusal = captured && refusalOf(captured);
+      if (refusal) return { ok: false, ...refusal, evidence: { descriptor } };
+      // Nobody has been shown where this goes, so it stays on the site.
+      if (!options.reviewed && submits && captured?.sendsTo && captured.submission?.method !== 'dialog' && captured.sendsTo.origin !== new URL(currentUrl()).origin)
+        return { ok: false, error: 'refused-navigation', message: 'This form sends to another site, so Motion will not press it without asking.', evidence: { descriptor } };
       if (element instanceof HTMLElement) element.click();
       return { ok: true, evidence: { descriptor, urlAfter: currentUrl() } };
     }
@@ -504,7 +551,7 @@ export async function actWithPresence(
     return act(request, options);
   if (request.type === 'click' && isSubmitLike(descriptor) && !options.consequentialCapability)
     return act(request, options);
-  if (request.type === 'click' && isRefusedNavigation(resolved, descriptor))
+  if (request.type === 'click' && isLink(resolved) && refusedLink(descriptor.href))
     return act(request, options);
   if (
     request.type === 'fill' &&

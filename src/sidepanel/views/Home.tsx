@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { z } from 'zod';
 import type { CourseTask } from '../../core/domain';
 import type { PanelState, SessionSummary } from '../../core/view/state';
@@ -9,7 +9,7 @@ import {
   taskNeedsReview,
   type DeadlineWeekGroup,
 } from '../../core/view';
-import { isActiveTask, isUndatedMaterial } from '../../core/view/coursework';
+import { belongsInDeadlines, isActiveTask, isUndatedMaterial } from '../../core/view/coursework';
 import { relativeDue, dueDateLabel } from '../../core/view/dueLabel';
 import {
   Button,
@@ -20,6 +20,9 @@ import {
   type MarkerState,
 } from '../../ui/components';
 import type { MotionCommand } from '../bridge';
+import { reconcileDeadline, type DeadlineVerdict } from '../../core/deadlines';
+import { CAVEAT_TEXT, dateCitation, type DateCitation } from '../../core/view/explainDeadline';
+import { DeadlineEvidence, DeadlineReview } from './DeadlineReview';
 import {
   IdleView,
   PermissionNeededView,
@@ -43,6 +46,8 @@ interface HomeProps {
   onOpenSession: (sessionId: string) => void;
   now: Date;
 }
+
+type Send = (command: MotionCommand) => void | Promise<boolean>;
 
 const MOVED_CUE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 const deadlineViewSchema = z.enum(['list', 'week']);
@@ -98,12 +103,70 @@ function taskMarker(
   return task.status === 'in-progress' ? 'active' : 'pending';
 }
 
-function needsReviewReason(task: CourseTask): string {
+function needsReviewReason(task: CourseTask, { state, doubts }: DeadlineVerdict): string {
   if (task.due.iso === null) return "Motion could not parse a date from this page's text.";
+  if (state === 'conflict') return 'Its sources give different dates.';
   if (task.due.timeAssumed) return 'A time was assumed; the page only stated a date.';
   if (task.due.zoneEvidence === 'assumed-local')
     return 'The page did not state a time zone, so Motion assumed yours.';
-  return 'Motion is not confident in this date.';
+  return doubts[0] ? CAVEAT_TEXT[doubts[0]] : 'Motion is not confident in this date.';
+}
+
+const CONFIDENCE_LABELS: Record<CourseTask['due']['confidence'], string> = {
+  confirmed: 'Confirmed by you',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+};
+
+function confidenceReason(due: CourseTask['due'], needsReview: boolean): string {
+  if (due.confidence === 'confirmed') return 'you set or checked this date';
+  if (due.iso === null) return 'no date could be parsed';
+  if (due.timeAssumed) return 'the page gave no time';
+  if (due.zoneEvidence === 'assumed-local')
+    return needsReview ? 'the page gave no time zone' : 'more than one source gives this time';
+  if (due.confidence === 'high') return 'the page stated the date, time and zone';
+  return 'the wording was ambiguous';
+}
+
+/** The receipt behind a date: what the page said, and how sure the parser was. */
+function DateReceipt({ task, citation, needsReview, now, send }: {
+  task: CourseTask; citation: DateCitation; needsReview: boolean; now: Date; send: Send;
+}) {
+  const [open, setOpen] = useState(false);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const { due } = task;
+  return (
+    <details className="mt-1 text-xs text-ink-muted" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="min-h-6 cursor-pointer content-center">How Motion read this date</summary>
+      <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l-2 border-edge pl-3">
+        <dt>{citation.own ? 'Source' : 'Page said'}</dt>
+        <dd className="text-sm text-ink text-pretty break-words">
+          {citation.own ? 'You set this date' : citation.quote ? `“${citation.quote}”` : 'No date text'}
+        </dd>
+        <dt>Confidence</dt>
+        <dd className="text-ink text-pretty">
+          {CONFIDENCE_LABELS[due.confidence]}
+          {due.confidence === 'high' && needsReview ? ', but ' : ': '}
+          {confidenceReason(due, needsReview)}
+        </dd>
+        <dt>{citation.own ? 'Set' : 'Read'}</dt>
+        <dd className="break-words text-ink">
+          {relativeUpdatedAt(citation.readAt, now)}
+          {citation.own ? '' : ` from ${sourceHost(citation.provenance.sourceUrl)}`}
+        </dd>
+      </dl>
+      {open ? <DeadlineEvidence task={task} now={now} timeZone={timeZone} send={send} /> : null}
+    </details>
+  );
+}
+
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'an unknown page';
+  }
 }
 
 function DeadlineItem({
@@ -111,16 +174,20 @@ function DeadlineItem({
   bucket,
   now,
   courseLabel,
+  send,
 }: {
   task: CourseTask;
   bucket: 'today' | 'upcoming' | 'overdue' | 'needsReview';
   now: Date;
   courseLabel?: string;
+  send: Send;
 }) {
   const movedFrom = task.dueHistory.at(-1);
   const dueConflict = task.dueConflict;
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const needsReview = bucket === 'needsReview' || taskNeedsReview(task);
+  const needsReview = bucket === 'needsReview' || taskNeedsReview(task, { now, timeZone });
+  const verdict = reconcileDeadline(task, { now, timeZone });
+  const citation = dateCitation(task, verdict);
   const dateLabel = dueDateLabel(task.due, timeZone);
   const previousLabel = movedFrom
     ? dueDateLabel({ iso: movedFrom.iso, timeAssumed: true }, timeZone)
@@ -133,7 +200,7 @@ function DeadlineItem({
         </p>
       ) : null}
       <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-ink-muted">
-        <span>{relativeDue(task.due.iso, now, timeZone)}</span>
+        <span>{relativeDue(task.due.iso, now, timeZone, task.due.timeAssumed, task.due.timeZone)}</span>
         {needsReview ? <span className="font-medium text-attention">Needs review</span> : null}
         {movedFrom && isRecentlyMoved(task, now) ? (
           <span className="rounded-full border border-danger px-2 py-0.5 text-xs font-medium text-danger">
@@ -148,12 +215,12 @@ function DeadlineItem({
         </p>
       ) : null}
       {movedFrom && isRecentlyMoved(task, now) ? (
-        <p className="mt-1 text-xs text-danger">
+        <p className="mt-1 text-sm text-danger">
           Moved from <del aria-label={`Previously due ${previousLabel}`}>{previousLabel}</del>
         </p>
       ) : null}
       {dueConflict ? (
-        <p className="mt-1 text-xs font-medium text-attention">
+        <p className="mt-1 text-sm font-medium text-attention">
           Brightspace changed this date to{' '}
           {dueDateLabel({ ...dueConflict.observed, timeAssumed: true }, timeZone)}; you set{' '}
           {dateLabel}. Needs review.
@@ -161,17 +228,20 @@ function DeadlineItem({
       ) : null}
       {needsReview ? (
         <>
-          <p className="mt-1 text-xs text-attention text-pretty">{needsReviewReason(task)}</p>
-          {task.due.raw ? (
-            <p className="mt-1 text-xs text-attention text-pretty">Source text: {task.due.raw}</p>
+          <p className="mt-1 text-sm text-attention text-pretty">{needsReviewReason(task, verdict)}</p>
+          {citation.quote ? (
+            <p className="mt-1 text-sm text-attention text-pretty">Source text: {citation.quote}</p>
           ) : null}
         </>
       ) : null}
+      {citation.own ? <p className="mt-1 text-xs text-ink-muted">You set this date.</p> : null}
       <SourceLink
         className="mt-2"
-        href={task.provenance.sourceUrl}
-        pageTitle={task.provenance.pageTitle}
+        href={citation.provenance.sourceUrl}
+        pageTitle={citation.provenance.pageTitle}
+        quote={citation.quote}
       />
+      <DateReceipt task={task} citation={citation} needsReview={needsReview} now={now} send={send} />
     </TrackItem>
   );
 }
@@ -194,10 +264,9 @@ function DeadlineSummary({
   now: Date;
 }) {
   if (tasks.length === 0) return null;
-  const counts = new Map<string, number>();
-  for (const task of tasks) counts.set(task.courseId, (counts.get(task.courseId) ?? 0) + 1);
+  const courseIds = new Set(tasks.map((task) => task.courseId));
   const knownCourses = state.course ? [...state.courses, state.course] : state.courses;
-  const names = new Map(knownCourses.map((course) => [course.id, course.code ?? course.name]));
+  const only = courseIds.size === 1 ? knownCourses.find((course) => courseIds.has(course.id)) : null;
   const observedAt = tasks
     .map((task) => task.due.lastObservedAt)
     .filter((value): value is string => !!value)
@@ -205,20 +274,13 @@ function DeadlineSummary({
     .at(-1);
   const updated = observedAt ? relativeUpdatedAt(observedAt, now) : null;
   return (
-    <div className="grid gap-1 text-sm text-ink-muted">
-      <p>
-        {tasks.length} {tasks.length === 1 ? 'deadline' : 'deadlines'} across {counts.size}{' '}
-        {counts.size === 1 ? 'course' : 'courses'}
-      </p>
-      <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs" aria-label="Deadline count by course">
-        {[...counts.entries()].map(([courseId, count]) => (
-          <li key={courseId}>
-            {names.get(courseId) ?? 'Unknown course'} · {count}
-          </li>
-        ))}
-      </ul>
-      {updated ? <p className="text-xs">Latest deadline read {updated}</p> : null}
-    </div>
+    <p className="text-sm text-ink-muted">
+      {tasks.length} {tasks.length === 1 ? 'deadline' : 'deadlines'}{' '}
+      {courseIds.size === 1
+        ? `in ${only?.code ?? only?.name ?? 'one course'}`
+        : `across ${courseIds.size} courses`}
+      {updated ? `, read ${updated}` : ''}
+    </p>
   );
 }
 
@@ -239,10 +301,10 @@ function DiscoveryControls({
         className="grid gap-2 rounded border border-edge bg-surface p-3"
         aria-labelledby="scan-prompt"
       >
-        <h3 className="text-sm font-medium" id="scan-prompt">
+        <h2 className="text-sm font-medium" id="scan-prompt">
           Find deadlines across your courses?
-        </h3>
-        <p className="text-xs text-ink-muted">
+        </h2>
+        <p className="min-w-0 break-words text-xs text-ink-muted">
           Motion can read deadline data from Brightspace while you are on {new URL(discovery.host).host}.
           It stays in this browser.
         </p>
@@ -314,7 +376,8 @@ function relativeUpdatedAt(value: string, now: Date): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
+function DeadlineSections({ state, now, send }: { state: PanelState; now: Date; send: Send }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [view, setView] = useDeadlineView();
   const [courseFilter, setCourseFilter] = useState<string | null>(null);
   const activeTasks = state.tasks
@@ -342,10 +405,13 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
       bucket,
       tasks: grouped[bucket],
     })),
-    { bucket: 'later' as const, tasks: visibleTasks.filter((task) => !bucketed.has(task.id)) },
+    {
+      bucket: 'later' as const,
+      tasks: visibleTasks.filter((task) => !bucketed.has(task.id) && belongsInDeadlines(task, now, timeZone)),
+    },
   ].filter((section) => section.tasks.length > 0);
   const weeks = groupByWeek(
-    visibleTasks.filter((task) => !taskNeedsReview(task)),
+    visibleTasks.filter((task) => !taskNeedsReview(task, { now, timeZone })),
     now,
     timeZone,
   );
@@ -372,6 +438,7 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
             bucket={bucket === 'later' ? 'upcoming' : bucket}
             now={now}
             courseLabel={courseNames.get(task.courseId) ?? 'Unknown course'}
+            send={send}
           />
         ))}
       </Track>
@@ -379,9 +446,9 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
   );
 
   return (
-    <section className="grid gap-5" aria-labelledby="deadlines-title">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-md font-medium" id="deadlines-title">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-5" aria-labelledby="deadlines-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-md font-medium" id="deadlines-title" ref={titleRef} tabIndex={-1}>
           Deadlines
         </h2>
         <div
@@ -418,21 +485,32 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
             <option value="">All courses</option>
             {courseIds.map((id) => (
               <option key={id} value={id}>
-                {knownCourses.get(id)?.code ?? knownCourses.get(id)?.name ?? 'Unknown course'}
+                {knownCourses.get(id)?.code ?? knownCourses.get(id)?.name ?? 'Unknown course'} (
+                {activeTasks.filter((task) => task.courseId === id).length})
               </option>
             ))}
           </select>
         </label>
       ) : null}
-      <DeadlineSummary state={state} tasks={visibleTasks} now={now} />
-      <p className="text-xs text-ink-muted">
-        Dates shown in {timeZone}. Check Brightspace before submitting.
-      </p>
+      <div className="grid gap-1">
+        <DeadlineSummary state={state} tasks={visibleTasks} now={now} />
+        <p className="text-xs text-ink-muted">
+          Dates shown in {timeZone}. Check Brightspace before submitting.
+        </p>
+      </div>
       {state.connection !== 'supported' ? (
         <p className="text-xs text-attention" role="status">
           Saved deadlines · Open a signed-in course page to check for changes.
         </p>
       ) : null}
+      <DeadlineReview
+        tasks={visibleTasks}
+        courseNames={courseNames}
+        now={now}
+        timeZone={timeZone}
+        send={send}
+        focusAfter={titleRef}
+      />
       {view === 'list' ? (
         buckets.map(renderBucket)
       ) : (
@@ -441,7 +519,7 @@ function DeadlineSections({ state, now }: { state: PanelState; now: Date }) {
             ? renderBucket({ bucket: 'needsReview', tasks: grouped.needsReview })
             : null}
           {weeks.map((week) => (
-            <WeekSection key={week.key} week={week} now={now} courseNames={courseNames} />
+            <WeekSection key={week.key} week={week} now={now} courseNames={courseNames} send={send} />
           ))}
         </>
       )}
@@ -453,10 +531,12 @@ function WeekSection({
   week,
   now,
   courseNames,
+  send,
 }: {
   week: DeadlineWeekGroup;
   now: Date;
   courseNames: Map<string, string>;
+  send: Send;
 }) {
   // Week grouping is temporal, not a confidence verdict. In particular, a
   // normal deadline beyond next week belongs to the Later section without
@@ -476,6 +556,7 @@ function WeekSection({
             bucket={bucket}
             now={now}
             courseLabel={courseNames.get(task.courseId) ?? 'Unknown course'}
+            send={send}
           />
         ))}
       </Track>
@@ -660,9 +741,9 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
         <SignedOutView state={state} send={send} />
       );
     return (
-      <div className="grid gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
         {connectionView}
-        <DeadlineSections state={state} now={now} />
+        <DeadlineSections state={state} now={now} send={send} />
       </div>
     );
   }
@@ -670,7 +751,7 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
   const hints = suggestions(state);
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <div className="grid gap-1">
         <h1 className="font-serif text-xl font-semibold">Your workspace</h1>
         <PageContextLine state={state} now={now} />
@@ -711,7 +792,7 @@ export function Home({ state, send, onOpenSession, now }: HomeProps) {
       ) : (
         <>
           <SessionList sessions={state.sessions} onOpen={onOpenSession} />
-          <DeadlineSections state={state} now={now} />
+          <DeadlineSections state={state} now={now} send={send} />
         </>
       )}
     </div>

@@ -282,6 +282,32 @@ describe('closing a workspace', () => {
     expect(tabs.tabs.has(studentTab)).toBe(true);
   });
 
+  it('leaves a tab that went to another page, and takes it out of the group', async () => {
+    await observe(ACTIVE_TAB);
+    const tabs = new FakeTabs();
+    const { workflowId } = await handlePrepareWorkspace(ACTIVE_TAB, tabs);
+    const reading = tabWithUrl(tabs, READING);
+    tabs.departed.set(reading, 'student');
+
+    expect(await handleCloseWorkspace(workflowId!, tabs)).toEqual({ closed: 1, ungrouped: 1 });
+    expect(tabs.tabs.get(reading)).toMatchObject({ groupId: null });
+  });
+
+  it('leaves a tab in the group the student moved it to while others were closing', async () => {
+    await observe(ACTIVE_TAB);
+    const tabs = new FakeTabs();
+    const { workflowId } = await handlePrepareWorkspace(ACTIVE_TAB, tabs);
+    const reading = tabWithUrl(tabs, READING);
+    const close = tabs.close.bind(tabs);
+    tabs.close = async (ids) => {
+      await close(ids);
+      if (tabs.tabs.has(reading)) tabs.tabs.get(reading)!.groupId = 4242;
+    };
+
+    expect(await handleCloseWorkspace(workflowId!, tabs)).toEqual({ closed: 1, ungrouped: 0 });
+    expect(tabs.tabs.get(reading)).toMatchObject({ groupId: 4242 });
+  });
+
   it('closes nothing after a browser restart, when its tab ids may name other tabs', async () => {
     await observe(ACTIVE_TAB);
     const tabs = new FakeTabs();

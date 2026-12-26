@@ -11,7 +11,8 @@ export const DOCUMENT_LIMITS = {
 export const documentFormatSchema = z.enum(['pdf', 'pptx']);
 export type DocumentFormat = z.infer<typeof documentFormatSchema>;
 
-export const parsedDocumentSchema = z
+/** The shape alone, for schemas that add fields. The rules between fields are below. */
+export const parsedDocumentFieldsSchema = z
   .object({
     format: documentFormatSchema,
     units: z
@@ -29,29 +30,30 @@ export const parsedDocumentSchema = z
     truncated: z.boolean(),
     warnings: z.array(z.string().max(240)).max(10),
   })
-  .strict()
-  .superRefine((document, context) => {
-    if (
-      document.units.reduce((total, unit) => total + unit.text.length, 0) >
-      DOCUMENT_LIMITS.totalChars
-    ) {
-      context.addIssue({ code: 'custom', message: 'Document text exceeds the indexing limit.' });
+  .strict();
+
+export const parsedDocumentSchema = parsedDocumentFieldsSchema.superRefine((document, context) => {
+  if (
+    document.units.reduce((total, unit) => total + unit.text.length, 0) >
+    DOCUMENT_LIMITS.totalChars
+  ) {
+    context.addIssue({ code: 'custom', message: 'Document text exceeds the indexing limit.' });
+  }
+  let previous = 0;
+  for (const unit of document.units) {
+    if (unit.number <= previous || unit.number > document.totalUnits) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Document page or slide numbers are invalid.',
+      });
+      break;
     }
-    let previous = 0;
-    for (const unit of document.units) {
-      if (unit.number <= previous || unit.number > document.totalUnits) {
-        context.addIssue({
-          code: 'custom',
-          message: 'Document page or slide numbers are invalid.',
-        });
-        break;
-      }
-      previous = unit.number;
-    }
-    if (document.units.length < document.totalUnits && !document.truncated) {
-      context.addIssue({ code: 'custom', message: 'Partial documents must disclose truncation.' });
-    }
-  });
+    previous = unit.number;
+  }
+  if (document.units.length < document.totalUnits && !document.truncated) {
+    context.addIssue({ code: 'custom', message: 'Partial documents must disclose truncation.' });
+  }
+});
 
 export type ParsedDocument = z.infer<typeof parsedDocumentSchema>;
 

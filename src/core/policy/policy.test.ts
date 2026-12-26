@@ -34,6 +34,7 @@ function approval(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
     reversible: false,
     status: 'approved',
     requestedAt: NOW.toISOString(),
+    decidedAt: NOW.toISOString(),
     expiresAt: new Date(NOW.getTime() + FRESH_APPROVAL_TTL_MS).toISOString(),
     ...overrides,
   });
@@ -256,6 +257,11 @@ describe('classifyElementConsequence', () => {
     ).toBe('finalize-remote-draft');
   });
 
+  it('treats an image button as the submit button it is', () => {
+    expect(classifyElementConsequence({ tag: 'input', type: 'image', label: 'Go' })).toBe('finalize-remote-draft');
+    expect(classifyElementConsequence({ tag: 'input', type: 'button', label: 'Go' })).toBe('click-element');
+  });
+
   it('classifies a control inside a graded attempt as forbidden regardless of label', () => {
     expect(
       classifyElementConsequence({ tag: 'button', label: 'Next Question', inAttempt: true }),
@@ -311,6 +317,23 @@ describe('approval expiry', () => {
     const result = isApprovalUsable(approval(), later);
     expect(result.usable).toBe(false);
     if (!result.usable) expect(result.reason).toMatch(/expired/i);
+  });
+
+  it('does not take the time of asking for the time of a missing answer', () => {
+    expect(isApprovalUsable(approval({ decidedAt: null }), NOW)).toEqual({ usable: false, reason: expect.stringMatching(/when.*Motion will ask again/) });
+    expect(isApprovalUsable(approval({ action: 'save-remote-draft', risk: riskOf('save-remote-draft'), decidedAt: null }), NOW).usable).toBe(true);
+  });
+
+  it.each([
+    ['given long ago', -FRESH_APPROVAL_TTL_MS, 'too old'],
+    ['dated in the future', 60_000, 'too old'],
+  ])('does not take a far-off expiry at its word for an answer %s', (_what, offset, reason) => {
+    const record = approval({
+      requestedAt: new Date(NOW.getTime() - 60 * 60_000).toISOString(),
+      decidedAt: new Date(NOW.getTime() + offset).toISOString(),
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    expect(isApprovalUsable(record, NOW)).toEqual({ usable: false, reason: expect.stringContaining(reason) });
   });
 
   it.each(['pending', 'denied', 'expired'] as const)('rejects a %s approval', (status) => {
@@ -431,6 +454,63 @@ describe('restricted mode on a listing page', () => {
         visibleText: 'nothing unusual here',
       }),
     ).toMatchObject({ restricted: true });
+  });
+});
+
+describe('contradictory approval records', () => {
+  const approved = { status: 'approved', expiresAt: '2030-01-01T00:00:00.000Z' } as const;
+
+  it.each(['automatic', 'configurable', 'fresh-confirmation'] as const)(
+    'refuses a forbidden action whose record claims the %s tier',
+    (tier) => {
+      const result = isApprovalUsable(
+        approval({ ...approved, action: 'act-in-graded-quiz', risk: 'high', tier }),
+        NOW,
+      );
+      expect(result).toEqual({ usable: false, reason: 'This action is not something Motion performs.' });
+    },
+  );
+
+  it('cannot skip the mandatory expiry by claiming a configurable tier', () => {
+    const result = isApprovalUsable(
+      approval({ status: 'approved', action: 'submit-assignment', risk: 'high', tier: 'configurable', expiresAt: null }),
+      NOW,
+    );
+    expect(result.usable).toBe(false);
+  });
+
+  it.each([
+    ['submit-assignment', 'high', 'configurable'],
+    ['submit-assignment', 'high', 'forbidden'],
+    ['fill-form-field', 'medium', 'fresh-confirmation'],
+    ['fill-form-field', 'medium', 'automatic'],
+  ] as const)('refuses %s stored with tier mismatch (%s risk, %s)', (action, risk, tier) => {
+    const result = isApprovalUsable(approval({ ...approved, action, risk, tier }), NOW);
+    expect(result.usable).toBe(false);
+    if (!result.usable) expect(result.reason).toMatch(/does not match how Motion classifies/);
+  });
+
+  it('refuses a consequential action whose record understates its risk', () => {
+    expect(
+      isApprovalUsable(approval({ ...approved, action: 'submit-assignment', risk: 'low' }), NOW).usable,
+    ).toBe(false);
+  });
+
+  it('refuses the contradiction even when the digest and attempt still match', () => {
+    const record = approval({
+      ...approved, action: 'submit-assignment', risk: 'high', tier: 'configurable', targetDigest: 'abc', stepAttempt: 1,
+    });
+    expect(isApprovalUsable(record, NOW, { targetDigest: 'abc', stepAttempt: 1 }).usable).toBe(false);
+  });
+
+  it.each([
+    ['submit-assignment', 'high', 'fresh-confirmation'],
+    ['fill-form-field', 'medium', 'configurable'],
+    ['fill-form-field', 'medium', undefined],
+  ] as const)('accepts a consistent %s record', (action, risk, tier) => {
+    expect(
+      isApprovalUsable(approval({ ...approved, action, risk, ...(tier ? { tier } : {}) }), NOW).usable,
+    ).toBe(true);
   });
 });
 

@@ -4,11 +4,29 @@ Status is evidence-based. **Done** means implemented *and* covered by tests that
 run in `npm test`. **Partial** names exactly what is missing. Nothing is marked
 done because it was designed or documented.
 
-Last updated 2026-10-04. The provider Settings and panel E2E checks cover
+Last updated 2026-12-25. The provider Settings and panel E2E checks cover
 exact model selection, current and economical model choices, stream failures,
 cancellation and recovery. See [browser verification](verification/browser-verification.md)
 for this iteration's evidence and remaining live-account limitations. Older
 phase entries below retain their original scope and evidence.
+
+## Deadlines that show their evidence (2026-12-25)
+
+- **Done:** dates from the assignment page, calendar, content text,
+  announcements and the student are kept separately and compared. Conflicts and
+  moved dates lead the deadlines view, with the wording side by side and
+  controls to choose a source or set the date. Unit tests plus `npm run test:deadlines`.
+- **Done:** completion is read from evidence. "Not submitted" and "0 submissions"
+  no longer mark work complete, and old completions without evidence ask for review.
+- **Done:** an approval is tied to the control as it was reviewed. A changed
+  label, form target or value voids it (`npm run test:agent`). Random synthetic
+  forms changed between the question and the click send what was approved or
+  nothing (`npm run test:approvals`).
+- **Done:** a checklist read again keeps ticks and the student's own items and
+  flags changed instructions (`npm run test:checklist`).
+- **Limits:** synthetic pages only, no live course check yet;
+  [live-validation.md](live-validation.md) is the checklist for one. Dates inside PDFs and
+  slides are not compared. See [ADR 0011](adr/0011-deadlines-and-completion-as-evidence.md).
 
 ## Local lecture text indexing (2026-10-04)
 
@@ -102,13 +120,13 @@ scanning, and assessment/approval boundaries.
   and current live-LMS checks. No publication or store approval is claimed.
 - **Remaining improvement:** verify submission state from a readable LMS page
   before a reminder, preserving assessment boundaries and existing permissions.
-  Current reminders suppress tasks whose stored status is submitted/archived.
+  Reminders are suppressed only by completion with evidence behind it, or by archiving.
 
 ## Phase A — Foundation
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Repository and tooling | **Done** | Vite 8 + CRXJS, strict TS, Vitest; `npm audit` clean; [ADR 0001](adr/0001-build-tooling.md) |
+| Repository and tooling | **Done** | Vite 8 + CRXJS, strict TS, Vitest; `npm audit --omit=dev` clean; [ADR 0001](adr/0001-build-tooling.md) |
 | Documentation and ADRs | **Done** | `docs/`, three ADRs, `AGENTS.md`, `CLAUDE.md` |
 | Design-system foundation | **Done** | `src/ui/tokens.css`; WCAG AA enforced by `tokens.contrast.test.ts` |
 | Local persistence + migrations | **Done** | `src/core/storage`; migration replay, corrupted-row recovery tested |
@@ -149,7 +167,7 @@ steps). See [`THREAT_MODEL.md`](THREAT_MODEL.md) T7 and T8.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| Requirement extraction → checklist | **Done** | `src/core/assist/requirements.ts`; source-linked, refuses to invent items |
+| Requirement extraction → checklist | **Done** | `src/core/assist/requirements.ts` and `mergeChecklist.ts`; source-linked, refuses to invent items, keeps ticks and own items across rescans |
 | Draft composition (outline, draft, section, reply, revision) | **Partial** | `src/core/assist/compose.ts` + composite local/provider abstraction; local and BYOK paths are implemented, while provider disclosure and real inference remain in progress; [ADRs 0004–0006](adr/0004-on-device-model.md) |
 | Draft-vs-requirements review | **Done** | `src/core/assist/draftReview.ts`; reports "no evidence", not "missing" |
 | AI labelling | **Done** | `origin: 'generated'` stored with the text, not applied by the UI |

@@ -20,6 +20,13 @@ export interface AssessmentAssessment {
 /** Actions that remain available in restricted mode. Intentionally tiny. */
 const RESTRICTED_ALLOWED: readonly ActionType[] = ['read-page'];
 
+/** For a page that embeds more than was looked at. An attempt could be in the rest. */
+export const UNCHECKED_CONTENT: AssessmentAssessment = {
+  restricted: true,
+  reason: 'This page has more embedded content than Motion can check for a graded attempt, so Motion is staying in learning-support mode.',
+  allowedActions: RESTRICTED_ALLOWED,
+};
+
 /**
  * URL and title signals that suggest an in-progress graded attempt even when
  * the route did not match a known assessment page — institution deployments and

@@ -1,6 +1,7 @@
 # Live test procedures (D2L / MyLearningSpace)
 
-There are two live checks, and they answer different questions.
+There are two live checks, and they answer different questions. For a short
+read-only check of the date comparison, use [live-validation.md](live-validation.md).
 
 ## 1. Automated extension harness — `npm run test:extension`
 

@@ -91,6 +91,8 @@ export const sessionSourceSchema = z.object({
   provenance: z.string().default(''),
   /** Bounded readable text captured from a non-restricted page. */
   excerpt: z.string().max(8_000).default(''),
+  /** The rules the title and excerpt were read by. Absent on sources stored before 0.2.0. */
+  extractionVersion: z.number().int().nonnegative().optional(),
 });
 export type SessionSource = z.infer<typeof sessionSourceSchema>;
 
@@ -181,12 +183,12 @@ export const agentSessionSchema = z.object({
   status: sessionStatusSchema.default('active'),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-  workspace: sessionWorkspaceSchema.default({}),
-  plan: sessionPlanSchema.default({}),
+  workspace: sessionWorkspaceSchema.prefault({}),
+  plan: sessionPlanSchema.prefault({}),
   blockers: z.array(sessionBlockerSchema).default([]),
-  context: sessionContextSchema.default({}),
+  context: sessionContextSchema.prefault({}),
   artifacts: z.array(sessionArtifactSchema).default([]),
-  agent: sessionAgentSchema.default({}),
+  agent: sessionAgentSchema.prefault({}),
   conversation: z.array(conversationEntrySchema).max(CONVERSATION_CAP).default([]),
   activity: z.array(activityEntrySchema).max(ACTIVITY_CAP).default([]),
   workflowIds: z.array(z.string().min(1)).default([]),

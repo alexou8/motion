@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CourseTask, DueDate } from '../domain';
+import { applyReadings, dueFromStudent, resolveDeadline, type NewReading } from '../deadlines';
 import { deadlineBuckets } from './deadlines';
+import { groupByWeek } from './weeks';
 
 const TZ = 'America/Toronto';
 const NOW = new Date('2026-03-10T15:00:00.000Z'); // 10:00 EST (UTC-5) in Toronto, no DST yet
@@ -44,6 +46,41 @@ function task(id: string, overrides: Partial<CourseTask> = {}): CourseTask {
     ...overrides,
   };
 }
+
+describe('a day with no time', () => {
+  const NOON = new Date('2026-03-10T16:00:00.000Z'); // 12:00 in Toronto
+  const setByStudent = (date: string, zone = TZ) => {
+    const due = dueFromStudent(date, null, { now: NOON, timeZone: zone })!;
+    return resolveDeadline(task('own-date'), { kind: 'correct', due, seen: [] }, { now: NOON, timeZone: zone })!;
+  };
+  /** The list a task is in here, and in the Week view. */
+  const placed = (item: CourseTask, now: Date, zone = TZ) => [
+    Object.entries(deadlineBuckets([item], now, zone)).find(([, list]) => list.length > 0)?.[0] ?? null,
+    groupByWeek([item], now, zone)[0]?.key ?? null,
+  ];
+
+  it('lasts until its day is over', () => {
+    expect(placed(setByStudent('2026-03-10'), NOON)).toEqual(['today', 'thisWeek']);
+    expect(placed(setByStudent('2026-03-10'), new Date('2026-03-11T03:59:00.000Z'))).toEqual(['today', 'thisWeek']);
+    expect(placed(setByStudent('2026-03-10'), new Date('2026-03-11T04:01:00.000Z'))).toEqual(['overdue', 'overdue']);
+    expect(placed(setByStudent('2026-03-09'), NOON)).toEqual(['overdue', 'overdue']);
+    expect(placed(setByStudent('2026-03-11'), NOON)).toEqual(['upcoming', 'thisWeek']);
+  });
+
+  it('is counted in the zone it was written in', () => {
+    // March 10 in Toronto starts on the evening of March 9 in Vancouver, and ends at 9 PM there on the 10th.
+    const away = 'America/Vancouver';
+    expect(placed(setByStudent('2026-03-10'), NOON, away)).toEqual(['today', 'thisWeek']);
+    expect(placed(setByStudent('2026-03-10'), new Date('2026-03-11T04:01:00.000Z'), away)).toEqual(['overdue', 'overdue']);
+    expect(placed(setByStudent('2026-03-11'), NOON, away)[0]).toBe('upcoming');
+  });
+
+  it('stays in Today while its day goes on somewhere behind the student', () => {
+    // 1 AM on the 11th in Toronto is still the 10th in Vancouver.
+    const item = setByStudent('2026-03-10', 'America/Vancouver');
+    expect(placed(item, new Date('2026-03-11T05:00:00.000Z'))).toEqual(['today', 'thisWeek']);
+  });
+});
 
 describe('deadlineBuckets', () => {
   it('marks an elapsed deadline earlier today as overdue', () => {
@@ -141,6 +178,30 @@ describe('deadlineBuckets', () => {
       ['t-low', 't-null', 't-time-assumed', 't-zone-assumed'].sort(),
     );
     expect(buckets.upcoming).toHaveLength(0);
+  });
+
+  describe('follows what the sources together say', () => {
+    const said = (channel: 'assignment-page' | 'calendar', iso: string, zoneEvidence: DueDate['zoneEvidence'] = 'assumed-local'): NewReading => ({
+      source: channel, channel, role: 'due', standing: 'observed', provenance: task('p').provenance,
+      due: due({ iso, raw: 'Due Mar 15, 2026 8:00 AM', zoneEvidence, lastObservedAt: NOW.toISOString() }),
+    });
+    const heard = (...readings: NewReading[]) => applyReadings(task('t', { deadlineReadings: [] }), readings, { now: NOW, timeZone: TZ });
+    const MAR_15 = '2026-03-15T12:00:00.000Z';
+
+    it('two that give the same time need no review, one alone does', () => {
+      const both = deadlineBuckets([heard(said('assignment-page', MAR_15), said('calendar', MAR_15))], NOW, TZ);
+      expect(both.needsReview).toEqual([]);
+      expect(both.upcoming).toHaveLength(1);
+      expect(deadlineBuckets([heard(said('calendar', MAR_15))], NOW, TZ).needsReview).toHaveLength(1);
+    });
+
+    it('two that disagree need review, however sure each one is, until long after both have passed', () => {
+      const split = heard(said('assignment-page', MAR_15, 'explicit'), said('calendar', '2026-03-13T12:00:00.000Z', 'explicit'));
+      expect(deadlineBuckets([split], NOW, TZ).needsReview).toHaveLength(1);
+      const later = deadlineBuckets([split], new Date('2026-03-30T12:00:00.000Z'), TZ);
+      expect(later.needsReview).toEqual([]);
+      expect(later.overdue).toHaveLength(1);
+    });
   });
 
   it('a confirmed correction with explicit zone/time is never needs-review', () => {

@@ -6,9 +6,8 @@
  * (`actor.ts`) is the only part of the content script that ever changes a
  * page; this module never does.
  */
-import { resolveAdapter } from '@/core/adapters';
-import { boundedVisibleText, boundedWarning } from '@/core/adapters/dom';
-import { evaluateAssessmentContext } from '@/core/policy';
+import { assessPage, resolveAdapter } from '@/core/adapters';
+import { boundedWarning } from '@/core/adapters/dom';
 import type { Message } from '@/core/messaging';
 import { LIMITS } from '@/core/messaging/contracts';
 
@@ -72,12 +71,7 @@ function observe(): void {
 
   // Restricted mode is decided here, before anything is read into a payload,
   // so an assessment page's content never leaves the tab at all.
-  const assessment = evaluateAssessmentContext({
-    pageType: detection.pageType,
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
+  const assessment = assessPage(document, url);
 
   // D2L renders its web components after document_idle, so the same page is
   // observed several times as it settles. Only a change in what Motion would
@@ -122,12 +116,7 @@ export function extract(requestId: string): void {
   };
 
   const detection = adapter.detectPage(input);
-  const assessment = evaluateAssessmentContext({
-    pageType: detection?.pageType ?? 'unsupported',
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
+  const assessment = assessPage(document, url);
   if (assessment.restricted) {
     send({
       type: 'extraction-result',
@@ -135,6 +124,7 @@ export function extract(requestId: string): void {
       url,
       course: null,
       tasks: [],
+      dateMentions: [],
       content: null,
       warnings: [assessment.reason],
     });
@@ -175,6 +165,7 @@ export function extract(requestId: string): void {
     url,
     course: adapter.extractCourse(input),
     tasks,
+    dateMentions: adapter.extractDateMentions(input),
     content: adapter.extractPageContent(input),
     warnings: warnings.slice(0, LIMITS.warningCount).map(boundedWarning),
   });
@@ -195,13 +186,7 @@ export function readContent(): { content: unknown } | { refused: string } {
     now: new Date(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  const detection = adapter.detectPage(input);
-  const assessment = evaluateAssessmentContext({
-    pageType: detection?.pageType ?? 'unsupported',
-    url,
-    pageTitle: document.title,
-    visibleText: boundedVisibleText(document),
-  });
+  const assessment = assessPage(document, url);
   if (assessment.restricted) return { refused: assessment.reason };
 
   return { content: adapter.extractPageContent(input) };

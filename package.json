@@ -1,28 +1,29 @@
 {
   "name": "motion-extension",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "description": "Motion: From Coursework to Completion \u2014 an asynchronous learning workspace for LMS coursework.",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   },
   "packageManager": "npm@10.9.7",
   "scripts": {
-    "build:site": "node scripts/build-policy-site.mjs",
+    "build:site": "npm run typecheck && vite build --config website/vite.config.ts && node scripts/build-policy-site.mjs && node scripts/write-extension-notices.mjs .motion-site",
+    "dev:site": "vite --config website/vite.config.ts --open /motion/",
     "dev": "vite",
     "build": "npm run typecheck && vite build && node scripts/write-extension-notices.mjs && npm run verify:extension",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "lint": "eslint src --ext .ts,.tsx",
+    "lint": "eslint src website --ext .ts,.tsx",
     "test:extension": "node test/e2e/extension-smoke.mjs",
     "test:popup-presence": "node test/e2e/popup-presence.mjs",
     "test:agent": "node test/e2e/agent-session.mjs",
     "test:chrome": "node test/e2e/chrome-branded.mjs",
-    "build:e2e-provider-hosts": "MOTION_E2E_PROVIDER_HOSTS=1 MOTION_BUILD_OUTDIR=dist-e2e-provider vite build",
+    "build:e2e-provider-hosts": "node scripts/build-e2e.mjs provider-hosts",
     "test:provider-stream": "node test/e2e/provider-stream.mjs",
     "verify:extension": "node scripts/verify-extension-build.mjs",
     "test:package": "node --test scripts/store-package.test.mjs",
@@ -31,12 +32,16 @@
     "dist": "npm run build && npm run package",
     "test:keychain": "python3 -m unittest discover -s native/tests -p \"test_*.py\"",
     "package:keychain": "python3 native/package.py",
-    "build:e2e-keychain": "MOTION_E2E_KEYCHAIN=1 MOTION_E2E_PROVIDER_HOSTS=1 MOTION_BUILD_OUTDIR=dist-e2e-keychain vite build",
+    "build:e2e-keychain": "node scripts/build-e2e.mjs keychain",
     "test:keychain-browser": "node test/e2e/keychain-companion.mjs",
-    "test:release": "node --test scripts/package.test.mjs scripts/release.test.mjs scripts/worker-source.test.mjs",
+    "test:release": "node --test scripts/package.test.mjs scripts/release.test.mjs scripts/worker-source.test.mjs scripts/publish-site.test.mjs",
+    "test:site": "node --test scripts/site.test.mjs && node test/e2e/site-demo.mjs",
+    "test:approvals": "node test/e2e/approval-property.mjs",
     "test:coursework": "node test/e2e/coursework.mjs",
+    "test:deadlines": "node test/e2e/deadline-evidence.mjs",
+    "test:checklist": "node test/e2e/living-checklist.mjs",
     "test:documents": "node test/e2e/documents.mjs",
-    "ci": "npm run typecheck && npm test && npm run test:release && npm run test:keychain && npm run lint && npm run build && npm run test:package && npm run test:extension && npm run test:agent && npm run test:popup-presence && npm run test:coursework && npm run test:documents && npm run build:e2e-provider-hosts && npm run test:provider-stream"
+    "ci": "npm run typecheck && npm test && npm run test:release && npm run test:keychain && npm run lint && npm run build && npm run test:package && npm run build:site && npm run test:site && npm run test:extension && npm run test:agent && npm run test:approvals && npm run test:popup-presence && npm run test:coursework && npm run test:deadlines && npm run test:checklist && npm run test:documents && npm run build:e2e-provider-hosts && npm run test:provider-stream"
   },
   "dependencies": {
     "clsx": "^2.1.1",
@@ -45,7 +50,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^2.5.4",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^2.7.1",

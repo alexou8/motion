@@ -102,6 +102,21 @@ describe('content-script request authentication', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('does not scan for deadlines while a frame in the page reads like an attempt', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await loadListener();
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const inner = document.implementation.createHTMLDocument('Practice');
+    inner.body.textContent = 'Time remaining: 10:00';
+    Object.defineProperty(frame, 'contentDocument', { value: inner });
+    const sendResponse = vi.fn();
+    listener({ type: 'motion:discover-deadlines' }, { id: 'motion-extension-id' }, sendResponse);
+    await vi.waitFor(() => expect(sendResponse).toHaveBeenCalledWith(expect.objectContaining({ kind: 'refused' })));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('rejects an extension-page actor request because actions only arrive over the worker port', async () => {
     document.body.innerHTML = '<button id="go">Go</button>';
     await loadListener();

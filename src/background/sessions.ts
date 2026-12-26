@@ -1,5 +1,5 @@
 import type { Message } from '@/core/messaging';
-import { courseSchema, courseTaskSchema, type PageType } from '@/core/domain';
+import { courseSchema, courseTaskSchema, EXTRACTION_VERSION, type PageType } from '@/core/domain';
 import { appendMessage, excludeSource, restartFromStep, resolveTaskForGoal, sessionTitle, transitionSession, type AgentSession } from '@/core/session';
 import { detectIntent } from '@/core/agent/intents';
 import { openDatabase } from '@/core/storage/db';
@@ -159,7 +159,7 @@ export async function createOrReuseWorkspaceSession(input: WorkspaceSessionInput
         id: crypto.randomUUID(), revision: 0, title: input.title, goal: input.goal,
         courseId: input.courseId, taskId: null, status: 'active', createdAt: now, updatedAt: now,
         workspace: { groupId: null, groupTitle: `Motion · ${input.title}`, sessionKey: input.browserSessionKey, ownedTabIds: [], adoptedTabIds: [], releasedTabIds: [] },
-        plan: { steps: [], currentStepId: null }, blockers: [], context: { sources: [{ url: input.pageUrl, title: input.title, kind: 'instructions', excluded: false, provenance: input.pageUrl, excerpt: '' }] }, artifacts: [], agent: { providerId: null, model: null },
+        plan: { steps: [], currentStepId: null }, blockers: [], context: { sources: [{ url: input.pageUrl, title: input.title, kind: 'instructions', excluded: false, provenance: input.pageUrl, excerpt: '', extractionVersion: EXTRACTION_VERSION }] }, artifacts: [], agent: { providerId: null, model: null },
         conversation: [{ id: crypto.randomUUID(), role: 'student', text: input.goal, at: now }], activity: [], workflowIds: [], modelTurnGeneration: 0, pendingModelRequest: null,
       };
       await repo.put(session);
