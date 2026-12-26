@@ -41,6 +41,7 @@ import { ChromeTabs, groupTitle, type LiveTab, type TabsCapability } from '@/pla
 import { addRequirement, reviewRequirement, saveChecklist, toggleRequirement } from './checklists';
 import { askContentScript, sendToContentScript } from './contentBridge';
 import { adoptWorkspaceTab, createOrReuseWorkspaceSession, handleSessionMessage } from './sessions';
+import { closeOwnTabs } from './workspaceEvents';
 import { buildPanelState as buildAgentPanelState, discoveryBusy } from './panelState';
 import { handleAiMessage } from './aiHandlers';
 import { providerBlockerFromError, resolveSessionProvider } from './providers';
@@ -1101,10 +1102,6 @@ export async function handleCloseWorkspace(
   const sessionKey = await tabs.sessionKey();
   const { groupId, tabIds } = workspaceOwnership(workflow, sessionKey);
   const inGroup = groupId === null ? [] : await tabs.ownedTabsInGroup(groupId, tabIds);
-  // One that went to another page is the student's, wherever it is grouped.
-  const departures = await Promise.all(inGroup.map((id) => tabs.departure(id)));
-  const kept = inGroup.filter((_, index) => departures[index] === null);
-
   // A step stopped mid-way, or a failed attempt, can leave tabs Motion opened
   // but never recorded as the workspace. They were never handed to the student
   // as part of it, so they close with it. Recorded tabs are excluded here: if
@@ -1112,8 +1109,8 @@ export async function handleCloseWorkspace(
   const recorded = new Set(tabIds);
   const unrecorded = (await tabs.tabsOpenedBy(`${workflow.id}:`)).filter((id) => !recorded.has(id));
 
-  const closing = [...new Set([...kept, ...unrecorded])];
-  await tabs.close(closing);
+  // One that went to another page is the student's, wherever it is grouped.
+  const closing = [...await closeOwnTabs(inGroup, groupId, tabs), ...await closeOwnTabs(unrecorded, null, tabs)];
   const adopted = groupId === null ? [] : await tabs.adoptedTabsInGroup(groupId, workflow.title);
   const ungrouped = [...new Set([...adopted, ...inGroup])].filter((id) => !closing.includes(id));
   await tabs.ungroup(ungrouped);

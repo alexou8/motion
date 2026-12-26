@@ -167,10 +167,10 @@ describe('workspace ownership events', () => {
     it.each([
       ['another item', `${LMS}/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=1&db=12`],
       ['another site', 'https://news.example/'],
-    ])('gives the tab to the student when it lands on %s, and records why', async (_what, url) => {
+    ])('lets go of the tab when it lands on %s, and records why', async (_what, url) => {
       await event({ status: 'loading', url });
       const session = await getSession();
-      expect(session?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+      expect(session?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [], releasedTabIds: [7] });
       expect(session?.activity.at(-1)?.summary).toMatch(/not the page Motion asked for.*Motion will leave it open/);
       expect(sessionStore[NAVIGATION_MARKERS_KEY]).toEqual({});
     });
@@ -217,11 +217,11 @@ describe('workspace ownership events', () => {
   });
 
   it.each([
-    ['a later link that carries the marker along', ['https://mylearningspace.wlu.ca/page?motion_op=step-1', 'https://mylearningspace.wlu.ca/next?motion_op=step-1']],
-    ['the same address again', ['https://mylearningspace.wlu.ca/page?motion_op=step-1', 'https://mylearningspace.wlu.ca/page?motion_op=step-1']],
-    ['somewhere Motion did not send it', ['https://mylearningspace.wlu.ca/elsewhere?motion_op=step-1']],
-    ['another item at the same path', ['https://mylearningspace.wlu.ca/page?motion_op=step-1&db=12']],
-  ])('gives the tab to the student for %s', async (_case, urls) => {
+    ['a later link that carries the marker along', ['https://mylearningspace.wlu.ca/page?motion_op=step-1', 'https://mylearningspace.wlu.ca/next?motion_op=step-1'], 'student'],
+    ['the same address again', ['https://mylearningspace.wlu.ca/page?motion_op=step-1', 'https://mylearningspace.wlu.ca/page?motion_op=step-1'], 'student'],
+    ['somewhere Motion did not send it', ['https://mylearningspace.wlu.ca/elsewhere?motion_op=step-1'], 'elsewhere'],
+    ['another item at the same path', ['https://mylearningspace.wlu.ca/page?motion_op=step-1&db=12'], 'elsewhere'],
+  ])('gives the tab to the student for %s', async (_case, urls, cause) => {
     await putSession(makeSession({ workspace: {
       groupId: 100, groupTitle: 'Motion · CP363 · Assignment 2', sessionKey: 'session-1',
       ownedTabIds: [7], adoptedTabIds: [], releasedTabIds: [],
@@ -229,7 +229,10 @@ describe('workspace ownership events', () => {
     sessionStore['motion:op:step-1'] = 7;
     sessionStore['motion:opening:7'] = 'https://mylearningspace.wlu.ca/page?motion_op=step-1';
     for (const url of urls) await onTabUpdated(7, { url }, { id: 7, groupId: 100, url } as chrome.tabs.Tab);
-    expect((await getSession())?.workspace).toMatchObject({ ownedTabIds: [], adoptedTabIds: [7] });
+    // One the student moved on stays in the workspace as theirs; one that was redirected leaves it.
+    expect((await getSession())?.workspace).toMatchObject(cause === 'student'
+      ? { ownedTabIds: [], adoptedTabIds: [7], releasedTabIds: [] }
+      : { ownedTabIds: [], adoptedTabIds: [], releasedTabIds: [7] });
   });
 
   it('keeps one item\u2019s opening apart from another\u2019s, however the address is written', async () => {

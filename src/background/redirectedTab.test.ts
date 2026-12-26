@@ -5,6 +5,7 @@ import { sessionRepository } from '@/core/storage/repositories';
 import { workflowSchema, type StepContext } from '@/core/workflows';
 import { ChromeTabs } from '@/platform/tabs';
 import { buildCapabilities } from './capabilities';
+import { adoptWorkspaceTab } from './sessions';
 import { closeSessionWorkspace, onTabRemoved, onTabUpdated } from './workspaceEvents';
 
 /**
@@ -43,7 +44,7 @@ beforeEach(async () => {
       get: async (key: string | null) => structuredClone(key === null ? store : { [key]: store[key] }),
       set: async (values: Record<string, unknown>) => { Object.assign(store, structuredClone(values)); },
       remove: async (key: string) => { delete store[key]; },
-    } },
+    }, local: { get: async () => ({}), set: async () => undefined } },
     tabs: {
       create: async ({ url }: { url: string }) => {
         const id = nextTab++;
@@ -96,8 +97,8 @@ describe('a tab that goes elsewhere before the session records it', () => {
     await expect(openPages()).resolves.toMatchObject({ kind: 'done' });
     await Promise.all(events);
     const session = await stored();
-    expect(session.workspace).toMatchObject({ ownedTabIds: [8], adoptedTabIds: [7] });
-    expect(session.activity.at(-1)?.summary).toMatch(/not the page Motion asked for/);
+    expect(session.workspace).toMatchObject({ ownedTabIds: [8], adoptedTabIds: [], releasedTabIds: [7] });
+    expect(session.activity.at(-1)?.summary).toMatch(/not the page Motion asked for.*no longer control it/);
 
     await closeSessionWorkspace(session, new ChromeTabs());
     expect([...open.keys()]).toEqual([7]);
@@ -132,6 +133,63 @@ describe('a tab that goes elsewhere before the session records it', () => {
     after.group = () => report(7, SIGN_IN);
     await openPages();
     expect(await new ChromeTabs().tabsOpenedBy('wf-1:')).toEqual([8]);
+  });
+
+  it('is out of Motion\u2019s reach until the student adds it back', async () => {
+    after.group = () => report(7, SIGN_IN);
+    await openPages();
+    const workflow = workflowSchema.parse({
+      id: 'wf-2', definitionId: 'agent-turn', definitionVersion: 1, title: 'Motion', params: { sessionId: 'session-1' },
+      steps: [{ id: 'use', title: 'Use', action: 'inspect-tab', risk: 'low', input: {} }], createdAt: NOW, updatedAt: NOW,
+    });
+    const reach = vi.fn(async () => null);
+    const capabilities = buildCapabilities(new ChromeTabs(), { askContent: reach, snapshot: reach, act: reach, review: reach });
+    const use = (action: string, input: Record<string, unknown>) => capabilities.find((item) => item.action === action)!.execute({
+      workflow, step: { ...workflow.steps[0]!, input: { tabId: 7, snapshotId: 'snap', handle: 'e1', url: SIGN_IN, value: 'x', ...input } },
+      intentKey: 'wf-2:use:1', now: new Date(NOW), stillCurrent: async () => true,
+    });
+    for (const action of ['inspect-tab', 'read-page', 'click-element', 'fill-form-field', 'navigate-owned-tab', 'create-checklist'])
+      expect(await use(action, action === 'navigate-owned-tab' ? { url: PAGES[0] } : {}), action).toMatchObject({ kind: 'blocked' });
+    expect(reach).not.toHaveBeenCalled();
+
+    // Its grouping is the student's business; adding it is the way back in.
+    expect(await adoptWorkspaceTab('session-1', 7, new ChromeTabs(), true)).toEqual({ updated: true });
+    expect((await stored()).workspace).toMatchObject({ adoptedTabIds: [7], releasedTabIds: [] });
+    await use('inspect-tab', {});
+    expect(reach).toHaveBeenCalledWith(7);
+  });
+
+  it('is not closed when the student takes it over while others are closing', async () => {
+    await openPages();
+    const before = await stored();
+    const tabs = new ChromeTabs();
+    const close = tabs.close.bind(tabs);
+    // The student moves the second tab on while the first is being closed.
+    vi.spyOn(tabs, 'close').mockImplementation(async (ids) => {
+      if (open.get(8)?.url.includes('login') === false) await report(8, SIGN_IN);
+      await close(ids);
+    });
+    await closeSessionWorkspace(before, tabs);
+    expect([...open.keys()]).toEqual([8]);
+  });
+
+  it('is not closed when the student takes it over while others are being looked at', async () => {
+    await openPages();
+    const before = await stored();
+    const tabs = new ChromeTabs();
+    const get = tabs.get.bind(tabs);
+    let taken = false;
+    vi.spyOn(tabs, 'get').mockImplementation(async (id) => {
+      if (id === 8 && open.has(7)) {
+        await report(7, SIGN_IN);
+        taken = true;
+      }
+      return get(id);
+    });
+    await closeSessionWorkspace(before, tabs);
+    // Either it was closed before that, or it is the student's and stays.
+    expect(open.has(7)).toBe(taken);
+    expect(open.has(8)).toBe(false);
   });
 
   it('leaves nothing behind once it is closed', async () => {
