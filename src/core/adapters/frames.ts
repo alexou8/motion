@@ -44,6 +44,16 @@ function addressOf(frame: Element, inner: Document | null, base: string): string
   }
 }
 
+/** The address relative links in a document start from, as far as its own markup says. */
+function baseOf(document: Document, address: string): string {
+  const told = document.querySelector('base[href]')?.getAttribute('href');
+  try {
+    return told ? new URL(told, address).href : address;
+  } catch {
+    return address;
+  }
+}
+
 /** What a frame shows. A sandboxed inline frame cannot be opened, but its markup is on the frame. */
 function shownIn(frame: Element, inner: Document | null): Document | null {
   const markup = inner ? null : frame.getAttribute('srcdoc');
@@ -76,8 +86,9 @@ interface Traversal {
 
 function framesOf(document: Document, classify: Classify): Traversal {
   const found: Traversal = { frames: [], complete: true };
-  // `base` is the last real address on the way in, which an inline document borrows for its links.
-  const visit = (outer: Document, base: string, depth: number): void => {
+  // `address` is the last real one on the way in, which an inline document borrows for its links.
+  const visit = (outer: Document, address: string, depth: number): void => {
+    const base = baseOf(outer, address);
     const matches = openShadowMatches(outer, 'iframe, frame');
     let next = matches.next();
     for (; !next.done; next = matches.next()) {
@@ -99,7 +110,8 @@ function framesOf(document: Document, classify: Classify): Traversal {
       });
       found.frames.push({ document: inner, assessment });
       // Nothing inside a frame that must not be read is looked at either.
-      if (inner && !assessment.restricted) visit(inner, isInline(inner.URL) ? base : inner.URL, depth + 1);
+      // Markup is followed like a document: what it frames is still shown.
+      if (shown && !assessment.restricted) visit(shown, inner && !isInline(inner.URL) ? inner.URL : base, depth + 1);
     }
     if (!next.value) found.complete = false;
   };

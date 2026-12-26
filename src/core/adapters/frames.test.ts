@@ -46,6 +46,25 @@ describe('frames whose content came with the page', () => {
     expect(restricted(outer)).toBe(true);
   });
 
+  it.each([
+    ['an attempt\u2019s address', '<p>Reading</p><iframe src="/d2l/lms/quizzing/user/attempt/201?ou=363"></iframe>'],
+    ['an address its own base completes', `<base href="${LMS}/d2l/lms/quizzing/user/"><p>Reading</p><iframe src="attempt/201?ou=363"></iframe>`],
+    ['an attempt written into it', `<p>Reading</p><iframe srcdoc="${attempt}"></iframe>`],
+    ['an attempt two frames further in', `<iframe srcdoc="<iframe srcdoc='${attempt}'></iframe>"></iframe>`],
+  ])('looks inside a sandboxed inline frame for %s', (_what, srcdoc) => {
+    const outer = page();
+    embed(outer, null, { sandbox: '', srcdoc: '<p>Reading</p><iframe src="https://media.example/video/1"></iframe>' });
+    expect(restricted(outer)).toBe(false);
+    embed(outer, null, { sandbox: '', srcdoc });
+    expect(restricted(outer)).toBe(true);
+  });
+
+  it('restricts a page whose inline markup holds more frames than are checked', () => {
+    const outer = page();
+    embed(outer, null, { sandbox: '', srcdoc: '<iframe src="https://media.example/video/1"></iframe>'.repeat(250) });
+    expect(restricted(outer)).toBe(true);
+  });
+
   it('still judges a frame by the address it was sent to', () => {
     const outer = page();
     embed(outer, page('', 'about:blank'), { src: ATTEMPT });
