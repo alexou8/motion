@@ -43,8 +43,11 @@ Releases before 0.2.0 are described on the
   open attempts, other items or sign-out and delete pages, asked or not.
 - Motion stands back when any frame in a page looks like a graded attempt, or
   when a page has more frames than it can check.
-- A tab becomes yours as soon as you navigate it away from what Motion opened,
-  or when Brightspace sends it somewhere Motion did not ask for.
+- A tab becomes yours as soon as you navigate it away from what Motion opened.
+  One that Brightspace sends somewhere Motion did not ask for, such as a sign-in
+  page, leaves the workspace until you add it again.
+- A plan can press a form's own button, such as Search or Continue, after asking
+  you. A step Motion cannot do is left out instead of stopping the plan.
 - What you are writing on a page is left out of everything Motion sends to a
   model about that page, titles and button names included.
 - A request to a cloud model stays within the stated 24,000 characters,
@@ -66,6 +69,10 @@ Local data moves from schema 4 to 5 the first time this version opens it. Old
 dates and completions are kept. A completion with no evidence behind it is put
 to you to confirm. Going back to 0.1.x afterwards is not supported, because it
 cannot open the newer database.
+
+Earlier versions could store what you were writing as a page's title or text.
+Nothing is deleted, but those titles and excerpts are not sent to a model until
+Motion reads the page again.
 
 ### Limits
 

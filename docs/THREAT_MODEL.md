@@ -143,6 +143,16 @@ own label. — *Mitigated (`src/content/studentText.test.ts` reads the finished 
 and agent prompts; `src/core/adapters/dom.test.ts`,
 `src/core/adapters/d2lDateMentions.test.ts`)*
 
+Versions up to 0.1.2 did read drafts as page text, and what they stored is still on
+the device. Every reading records the rules it was made by. Titles, link names and
+page excerpts read by older rules are kept for the student but not sent to a model;
+the prompt names the page as one to read again. A task keeps its title there when the
+student wrote it or it came from Brightspace's own data, and is otherwise called
+untitled (`src/core/agent/sendable.ts`). Not covered: a title quoted in an earlier
+message of the same conversation, in a saved note or in a checklist item is sent with
+that text. — *Mitigated for stored titles and excerpts
+(`src/core/agent/earlierVersions.test.ts`, `src/background/capabilities.test.ts`)*
+
 Labels resolve in the
 control's own root and through rendered slots. Visibility follows the composed
 ancestor chain, including slot wrappers and hosts, so hidden or inert controls
@@ -227,7 +237,8 @@ asked and again in the same turn as the click, and covers:
   fields and fieldsets, form owners, `formdata` handlers and the button's own
   value follow the browser's rules;
 - every field's state, whether or not it would be sent, including editors in
-  same-origin frames and open shadow roots.
+  same-origin frames and open shadow roots, and what the components in an editor
+  draw in open shadow roots. A closed shadow root cannot be read.
 
 Building the entries runs the page's own `formdata` handlers, so they are built
 twice and the destination, method, window, encoding and button are read before
@@ -242,7 +253,7 @@ and no hidden, password or out-of-sight field shares the name. An editor is show
 by the text that can be read in it, frames included, with a mention when it holds
 more. On show means at least half of the field, or of each line of an editor's
 text, is on screen or can be scrolled to, and nothing on the way hides, fades,
-clips or masks it (`src/content/visibility.ts`). Where that cannot be told, the
+clips, contains or masks it (`src/content/visibility.ts`). Where that cannot be told, the
 value is not shown. It does not cover a field with something drawn over it, or
 text in the colour of its background. An attached file's name is always shown.
 
@@ -411,10 +422,18 @@ asked for, dropped when Chrome refuses it or the tab stays where it was, and voi
 after two minutes, because Chrome reports nothing for a download. A redirect to
 the same item keeps the tab. A redirect anywhere else, such as a sign-in page,
 looks exactly like the student getting there first, and telling them apart needs a
-permission Motion does not ask for. The tab becomes the student's, so Motion never
-closes it, and the activity log says it opened a different page. — *Mitigated
+permission Motion does not ask for. The tab leaves the workspace: Motion does not
+close it, read it or act in it until the student adds it again, and the activity log
+says so. A tab the student navigated later stays in the workspace as theirs, where
+Motion may read it but not close it or send it elsewhere. — *Mitigated
 (`src/background/workspaceEvents.test.ts`, `src/background/redirectedTab.test.ts`,
 `src/platform/tabs.test.ts`)*
+
+Tabs are looked at and closed one at a time, each right before its own close, so one
+the student takes over while the others close is left open. Residual: Chrome has no
+"close if unchanged", so a tab that moves between that look and the close, or whose
+move Chrome has not reported yet, is still closed. — *Accepted
+(`src/background/redirectedTab.test.ts`)*
 
 Residual: a tab whose creation is already in flight when the student closes
 the workspace can outlive the close, ungrouped. And if the worker dies between
@@ -521,7 +540,8 @@ unit tests; browser end-to-end coverage is in progress*
 
 Approvals are target-bound, single-use, expire after two minutes, and are
 checked immediately before dispatch. The two minutes run from the student's
-answer, so a record that claims a later expiry gains nothing. Recovery clears or revalidates pending
+answer, so a record that claims a later expiry gains nothing, and one that does not
+say when it was answered lapses and is asked again. Recovery clears or revalidates pending
 work rather than treating resume as fresh consent. Parameter binding and atomic
 consumption remain a follow-up where not yet implemented. — *Partially
 mitigated*
